@@ -3,13 +3,13 @@ Nombre: 'Aplicaciones remotas del host como apps del cliente'
 Estado: 'En curso'
 Estado desde: 2026-12-13
 Resumen: 'Nuevo tipo de sesión «aplicación remota» (modo seamless o rootless, como RemoteApp o Xpra): en lugar del escritorio entero, el cliente enseña solo las ventanas de las apps del host que el usuario elige, cada una como una ventana normal del cliente con su título, su icono y su entrada en la barra de tareas, aunque el programa corre en el host. Primer modo, «espejo»: la misma instancia que está abierta en el escritorio del host, usable desde los dos sitios a la vez. Se empieza con host KDE Plasma en Wayland y cliente de escritorio en Windows.'
-Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y Obsidian, Konsole y la app de escritorio de titan-ssh son solo las apps de prueba; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, así que se propone empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app (pendiente de que el usuario lo confirme); primer host KDE Wayland y primer cliente el escritorio en Windows.'
+Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y Obsidian, Konsole y la app de escritorio de titan-ssh son solo las apps de prueba; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial.'
 Bloqueada: []
 Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-13T08:24:42+01:00
+Última modificación: 2026-12-13T08:32:02+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -63,12 +63,30 @@ explícito del usuario, visible y reversible, como el acceso desatendido.
 Funciona igual con apps Wayland nativas y con apps de XWayland (p. ej.
 Electron/Obsidian), porque KWin compone las dos.
 
-Puntos a comprobar en el spike: que KWin acepte al agente lanzado por SSH
-(coincidencia del ejecutable con el `.desktop`), que el stream por ventana
-incluya los menús emergentes y siga con la ventana tapada o minimizada, cómo
-se reparte la entrada cuando el usuario del host usa la misma ventana, y cómo
+### Spike del 2026-12-13 (KWin 6.8.1, PipeWire 1.6)
+
+Con `agent/cmd/titan-winprobe` (herramienta de desarrollo, no se publica),
+lanzada por SSH sin `.desktop` ni permisos:
+
+- KWin anuncia los tres protocolos a cualquier cliente y deja usar los dos
+  primeros sin `X-KDE-Wayland-Interfaces`.
+- `org_kde_plasma_window_management` v16 da todas las ventanas con UUID,
+  título, app-id, `resource_name`, PID, estado y geometría. Obsidian (Electron)
+  sale como `md.obsidian.Obsidian`, con una ventana por bóveda abierta.
+- `stream_window` da un nodo de PipeWire que el cliente PipeWire propio
+  consume sin cambios (conectando al socket `pipewire-0` del usuario): llega
+  la ventana sola, a su tamaño, **aunque esté tapada y aunque esté
+  minimizada**.
+- Las ventanas con decoración de KWin traen la barra de título del host; se
+  recorta con `client_geometry` (v18) para usar el marco nativo del cliente.
+
+Queda por comprobar: si el stream incluye los menús emergentes o salen como
+ventanas aparte; si una ventana minimizada sigue actualizándose; la entrada
+con `org_kde_kwin_fake_input` (si exige `authenticate` o el `.desktop`) y
+cómo se reparte cuando el usuario del host usa la misma ventana; y cómo
 redimensionar la ventana del host desde el cliente (scripting de KWin por
-D-Bus si el protocolo no lo da).
+D-Bus si el protocolo no lo da). Estas pruebas tocan el escritorio real del
+host, así que se hacen con el usuario delante.
 
 ## Criterios de finalización
 
