@@ -13,7 +13,10 @@ import (
 //   - APPS_POINTER only records where the client's pointer is. The host's
 //     pointer moves there when a button goes down (after the window is
 //     activated, so it is on top at that point), while a button is held (a
-//     drag) and to scroll, never on a plain hover.
+//     drag) and to scroll; on a plain hover only if the session asked for it
+//     (APPS_HELLO flags), and then only over the window with the focus.
+//   - A point outside every screen (the window sticks out of them) brings
+//     the window inside first: the host's pointer cannot go there.
 //   - A point counts only inside the window's client area or one of its
 //     popups.
 //   - Keys go to the window of the last APPS_FOCUS, activated first; if it
