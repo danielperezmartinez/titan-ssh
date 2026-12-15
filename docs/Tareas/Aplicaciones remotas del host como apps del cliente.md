@@ -1,15 +1,15 @@
 ---
 Nombre: 'Aplicaciones remotas del host como apps del cliente'
-Estado: 'En curso'
-Estado desde: 2026-12-13
+Estado: 'Por probar'
+Estado desde: 2026-12-15
 Resumen: 'Nuevo tipo de sesión «aplicación remota» (modo seamless o rootless, como RemoteApp o Xpra): en lugar del escritorio entero, el cliente enseña solo las ventanas de las apps del host que el usuario elige, cada una como una ventana normal del cliente con su título, su icono y su entrada en la barra de tareas, aunque el programa corre en el host. Primer modo, «espejo»: la misma instancia que está abierta en el escritorio del host, usable desde los dos sitios a la vez. Se empieza con host KDE Plasma en Wayland y cliente de escritorio en Windows.'
 Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y las apps de prueba son solo eso; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial. Diseño en [[ADR-0034 Aplicaciones remotas en modo espejo]], aceptada el 2026-12-15.'
 Bloqueada: []
-Prueba: ''
+Prueba: 'Desde la canary de escritorio en Windows, una sesión «apps» contra un host KDE Plasma Wayland enseña Konsole y Obsidian del host como ventanas propias, usables con teclado, ratón y rueda, y redimensionables desde el cliente.'
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-15T18:50:00+01:00
+Última modificación: 2026-12-15T19:05:00+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -205,6 +205,42 @@ Pendiente: la prueba real desde el PC Windows con un build canary
 (Konsole y Obsidian, teclado con acentos y AltGr, rueda, redimensionar
 desde el cliente, microcortes), portapapeles de texto, publicar una app a
 mano (hoy solo del catálogo) y HiDPI.
+
+## Cómo probarlo
+
+**Dónde:** la canary de escritorio en Windows, desde el commit `1ad82a9` o
+posterior. Destino: `<host-kde>`, un PC con KDE Plasma 6 en Wayland y una
+sesión gráfica abierta. La canary instala en el destino su propio agente
+canary, que es el que tiene el modo `--apps`.
+
+**Preparación:** en el host, Konsole y Obsidian abiertos en el escritorio.
+
+**Pasos:**
+
+1. En la canary, crear una sesión nueva de tipo «apps» contra `<host-kde>` y
+   abrirla.
+2. En «Apps del destino», buscar y marcar Konsole y Obsidian. Deben pasar a
+   «Apps publicadas» sin reconectar.
+3. Cada ventana de Konsole y de Obsidian que esté abierta en el host aparece
+   como una ventana propia de Windows, con su título y su icono en la barra
+   de tareas, y sin el marco de KDE.
+4. En la Konsole del cliente, escribir texto con acentos (`áéíóú ñ`) y con
+   AltGr (`@ # [ ] { } \ |`), y usar la rueda para moverse por la salida.
+5. En Obsidian, abrir un menú: si se sale de la ventana, debe verse completo
+   al lado y responder a los clics.
+6. Escribir en el host en la misma ventana: el cliente lo ve al momento, y
+   al revés.
+7. Redimensionar una ventana desde Windows: al soltar, la del host toma el
+   mismo tamaño. Redimensionarla en el host: la del cliente la sigue.
+8. Pulsar «abrir» junto a Konsole en la pestaña: se abre una Konsole nueva
+   en el host y su ventana en el cliente. Cerrarla desde Windows: se cierra
+   también en el host.
+9. Cortar la red unos segundos: las ventanas se atenúan con «(reconectando)»
+   y al volver siguen en su sitio.
+
+**Qué enviar si falla:** el paso que falló, una captura de las dos ventanas
+(la del cliente y la del host), la versión de la canary (Ajustes → Acerca de)
+y el texto del error de la pestaña si lo hay.
 
 ## Criterios de finalización
 
