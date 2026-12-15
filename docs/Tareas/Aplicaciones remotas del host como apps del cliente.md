@@ -235,6 +235,10 @@ Konsole y Obsidian y apunta tres cosas:
   servidor) y entonces no poner el marco del cliente, y que se puedan mover
   y redimensionar desde la barra de la app.
 
+### Android
+
+Tiene su propia tarea: [[Aplicaciones remotas en Android]].
+
 ## Cómo probarlo
 
 **Dónde:** la canary de escritorio en Windows, desde el commit `1ad82a9` o
