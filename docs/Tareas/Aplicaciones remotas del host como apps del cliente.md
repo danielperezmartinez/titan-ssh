@@ -3,13 +3,13 @@ Nombre: 'Aplicaciones remotas del host como apps del cliente'
 Estado: 'En curso'
 Estado desde: 2026-12-13
 Resumen: 'Nuevo tipo de sesión «aplicación remota» (modo seamless o rootless, como RemoteApp o Xpra): en lugar del escritorio entero, el cliente enseña solo las ventanas de las apps del host que el usuario elige, cada una como una ventana normal del cliente con su título, su icono y su entrada en la barra de tareas, aunque el programa corre en el host. Primer modo, «espejo»: la misma instancia que está abierta en el escritorio del host, usable desde los dos sitios a la vez. Se empieza con host KDE Plasma en Wayland y cliente de escritorio en Windows.'
-Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y Obsidian, Konsole y la app de escritorio de titan-ssh son solo las apps de prueba; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial.'
+Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y las apps de prueba son solo eso; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial. Diseño en [[ADR-0034 Aplicaciones remotas en modo espejo]] (Propuesta, 2026-12-15).'
 Bloqueada: []
 Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-15T16:26:44+01:00
+Última modificación: 2026-12-15T16:33:33+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -104,6 +104,11 @@ una ventana de Obsidian sin escribir en ella:
   busca la ventana por `internalId` = UUID y cambia `frameGeometry`) la
   movió y redimensionó a lo pedido.
 
+Durante la prueba el usuario puso la Konsole de prueba a media pantalla
+para seguir la conversación al lado: de ahí el fotograma de 960 de ancho,
+y lo más probable es que la pérdida de foco fuera un clic suyo en la otra
+ventana. No cambia las conclusiones.
+
 Consecuencias para el diseño:
 
 - El ratón del cliente mueve el **puntero real** del host (no hay un
@@ -125,7 +130,7 @@ PipeWire), y la entrada en una app XWayland con el puntero.
 - Tipo de sesión «Aplicación remota» con apps publicadas elegidas del
   catálogo del host o a mano.
 - Desde la app de escritorio en Windows, contra un host KDE Plasma en
-  Wayland: Obsidian, Konsole y la app de escritorio de titan-ssh del host se
+  Wayland: Obsidian y Konsole del host se
   ven como ventanas propias del cliente, con menús, teclado (incluidos
   acentos y AltGr), ratón, rueda y portapapeles de texto.
 - La misma ventana se puede usar a la vez desde el host y desde el cliente.
