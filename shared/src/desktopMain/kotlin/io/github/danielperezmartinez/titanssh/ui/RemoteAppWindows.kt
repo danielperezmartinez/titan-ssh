@@ -1,0 +1,310 @@
+package io.github.danielperezmartinez.titanssh.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.loadSvgPainter
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.rememberWindowState
+import io.github.danielperezmartinez.titanssh.terminal.AgentFrame
+import io.github.danielperezmartinez.titanssh.terminal.AppsFrame
+import io.github.danielperezmartinez.titanssh.terminal.AppsRect
+import io.github.danielperezmartinez.titanssh.terminal.InputKeys
+import io.github.danielperezmartinez.titanssh.terminal.RemoteAppWindow
+import io.github.danielperezmartinez.titanssh.terminal.RemoteApps
+import io.github.danielperezmartinez.titanssh.terminal.RemoteAppsHub
+import io.github.danielperezmartinez.titanssh.terminal.RemoteCatalogApp
+import io.github.danielperezmartinez.titanssh.terminal.TabPhase
+import io.github.danielperezmartinez.titanssh.terminal.drawScreenSurface
+import java.io.ByteArrayInputStream
+import java.util.Base64
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import org.jetbrains.skia.Image
+
+/**
+ * The windows of every open remote apps tab (ADR-0034), each a window of the
+ * desktop app with the remote app's title and icon: it shows the remote
+ * window's client area one remote pixel per screen pixel, and its mouse and
+ * keyboard go to that window. The host's decoration is left out; this
+ * window's own takes its place, and closing it asks the app to close. The
+ * menus that stick out of a remote window show as borderless windows beside
+ * it. Call it inside the desktop app's `application`.
+ */
+@Composable
+fun RemoteAppWindows() {
+    val tabs by RemoteAppsHub.tabs.collectAsState()
+    for (tab in tabs) {
+        val apps = tab.remoteApps ?: continue
+        key(tab.id) {
+            val status by tab.status.collectAsState()
+            RemoteAppWindows(apps, live = status.phase == TabPhase.CONNECTED, send = tab::sendInput)
+        }
+    }
+}
+
+/** The windows of [apps], whose input goes out through [send]; [live] while connected. */
+@Composable
+fun RemoteAppWindows(apps: RemoteApps, live: Boolean, send: (AgentFrame) -> Unit) {
+    val windows by apps.windows.collectAsState()
+    val catalog by apps.catalog.collectAsState()
+    val icons = remember(catalog) { HashMap<String, Painter?>() }
+    for (w in windows) {
+        if (w.surface == null || w.content.width <= 0 || w.content.height <= 0) continue
+        key(w.key) {
+            val icon = icons.getOrPut(w.appId) { iconFor(catalog, w.appId) }
+            RemoteWindow(send, apps, w.key, icon, live)
+        }
+    }
+}
+
+@Composable
+private fun RemoteWindow(sendInput: (AgentFrame) -> Unit, apps: RemoteApps, key: Long, icon: Painter?, live: Boolean) {
+    val windows by apps.windows.collectAsState()
+    val w = windows.firstOrNull { it.key == key } ?: return
+    val current by rememberUpdatedState(w)
+    // The remote window's number in this connection, read when sending.
+    fun number(): Long? = apps.numberOf(key)
+    fun send(make: (Long) -> AgentFrame) {
+        number()?.let { sendInput(make(it)) }
+    }
+
+    val density0 = remember { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX.toFloat() }
+    val state = rememberWindowState(
+        position = WindowPosition.PlatformDefault,
+        size = DpSize((w.content.width / density0).dp, (w.content.height / density0).dp),
+    )
+    val typing = remember { HardwareTyping() }
+    val title = w.title + if (w.stale || !live) "  (reconectando)" else ""
+    Window(
+        onCloseRequest = { send { AppsFrame.Close(it) } },
+        state = state,
+        title = title,
+        icon = icon,
+        onPreviewKeyEvent = { event ->
+            val frames = typing.frames(event) ?: return@Window false
+            frames.forEach(sendInput)
+            true
+        },
+    ) {
+        val awt = window
+        val focused = LocalWindowInfo.current.isWindowFocused
+        LaunchedEffect(focused) {
+            if (focused) send { AppsFrame.Focus(it) }
+        }
+        // The size of this window's client area, in pixels.
+        var view by remember { mutableStateOf(IntSize.Zero) }
+        // The size this window took on its own (the remote one's), and when the user's last resize went out.
+        var expected by remember { mutableStateOf<IntSize?>(null) }
+        var lastSent by remember { mutableStateOf(0L) }
+        val scale = awt.graphicsConfiguration.defaultTransform.scaleX.toFloat()
+
+        // The remote window has a new size (or this one its first layout): take it,
+        // unless it is the answer to the user's resize still on its way.
+        LaunchedEffect(w.content.width, w.content.height, view != IntSize.Zero) {
+            if (view == IntSize.Zero) return@LaunchedEffect
+            val target = IntSize(w.content.width, w.content.height)
+            if (view == target) {
+                expected = target
+                return@LaunchedEffect
+            }
+            if (System.currentTimeMillis() - lastSent < RESIZE_SETTLE_MILLIS * 4) return@LaunchedEffect
+            expected = target
+            val extraW = state.size.width.value - view.width / scale
+            val extraH = state.size.height.value - view.height / scale
+            state.size = DpSize((target.width / scale + extraW).dp, (target.height / scale + extraH).dp)
+        }
+        // The user resized this window: the remote one follows once the drag rests.
+        LaunchedEffect(view) {
+            if (view == IntSize.Zero || expected == null || view == expected) return@LaunchedEffect
+            delay(RESIZE_SETTLE_MILLIS)
+            lastSent = System.currentTimeMillis()
+            send { AppsFrame.Resize(it, view.width.coerceIn(1, 0xFFFF), view.height.coerceIn(1, 0xFFFF)) }
+        }
+
+        Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }) {
+            Canvas(
+                Modifier.fillMaxSize().pointerInput(key) {
+                    remoteMouse(current = { current.content.x to current.content.y }) { frame -> sendWith(frame, ::send, sendInput) }
+                },
+            ) {
+                val s = current.surface ?: return@Canvas
+                val c = current.content
+                // Repaints on each frame.
+                current.frame
+                clipRect(0f, 0f, c.width.toFloat(), c.height.toFloat()) {
+                    drawScreenSurface(
+                        s, -c.x.toFloat(), -c.y.toFloat(), 1f,
+                        alpha = if (current.stale || !live) 0.6f else 1f,
+                        filterQuality = FilterQuality.None,
+                    )
+                }
+            }
+        }
+
+        // The menus that stick out of the remote window, beside this one.
+        if (w.shape.isNotEmpty() && !w.stale) {
+            val origin = runCatching { awt.contentPane.locationOnScreen }.getOrNull()
+            if (origin != null) {
+                for (rect in w.shape) {
+                    key(rect) { PopupWindow(sendInput, apps, key, rect, origin.x, origin.y, scale, ::send) }
+                }
+            }
+        }
+    }
+}
+
+/** One popup of window [key]: frame rectangle [rect], placed against the content's screen origin. */
+@Composable
+private fun PopupWindow(
+    sendInput: (AgentFrame) -> Unit,
+    apps: RemoteApps,
+    key: Long,
+    rect: AppsRect,
+    originX: Int,
+    originY: Int,
+    scale: Float,
+    send: ((Long) -> AgentFrame) -> Unit,
+) {
+    val windows by apps.windows.collectAsState()
+    val w = windows.firstOrNull { it.key == key } ?: return
+    val current by rememberUpdatedState(w)
+    val x = originX + (rect.x - w.content.x) / scale
+    val y = originY + (rect.y - w.content.y) / scale
+    val state = rememberWindowState(
+        position = WindowPosition(x.dp, y.dp),
+        size = DpSize((rect.width / scale).dp, (rect.height / scale).dp),
+    )
+    Window(
+        onCloseRequest = {},
+        state = state,
+        title = "",
+        // Opaque: the rectangle is the popup's own, and a transparent window
+        // shows nothing on some Linux desktops.
+        undecorated = true,
+        resizable = false,
+        focusable = false,
+        alwaysOnTop = true,
+    ) {
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(rect) {
+                remoteMouse(current = { rect.x to rect.y }) { frame -> sendWith(frame, send, sendInput) }
+            },
+        ) {
+            val s = current.surface ?: return@Canvas
+            current.frame
+            clipRect(0f, 0f, rect.width.toFloat(), rect.height.toFloat()) {
+                drawScreenSurface(s, -rect.x.toFloat(), -rect.y.toFloat(), 1f, filterQuality = FilterQuality.None)
+            }
+        }
+    }
+}
+
+/** What [remoteMouse] produces: a point of the frame, or an input frame. */
+private sealed interface MouseOut {
+    data class At(val x: Int, val y: Int) : MouseOut
+    data class Input(val frame: AgentFrame) : MouseOut
+}
+
+private fun sendWith(out: MouseOut, send: ((Long) -> AgentFrame) -> Unit, sendInput: (AgentFrame) -> Unit) {
+    when (out) {
+        is MouseOut.At -> send { AppsFrame.Pointer(it, out.x.coerceIn(0, 0xFFFF), out.y.coerceIn(0, 0xFFFF)) }
+        is MouseOut.Input -> sendInput(out.frame)
+    }
+}
+
+/**
+ * A mouse over a remote window's pixels drawn at ([current]) of its frame:
+ * each move says where the pointer is (the agent moves the host's pointer
+ * only to click, drag or scroll), and buttons and wheel go as they are.
+ */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.remoteMouse(
+    current: () -> Pair<Int, Int>,
+    out: (MouseOut) -> Unit,
+) = awaitPointerEventScope {
+    var buttons = 0
+    var lastX = -1
+    var lastY = -1
+    while (true) {
+        val event = awaitPointerEvent()
+        val change = event.changes.firstOrNull() ?: continue
+        if (event.type == PointerEventType.Exit) continue
+        val (ox, oy) = current()
+        val x = ox + change.position.x.roundToInt()
+        val y = oy + change.position.y.roundToInt()
+        if (x != lastX || y != lastY) {
+            out(MouseOut.At(x, y))
+            lastX = x
+            lastY = y
+        }
+        if (event.type == PointerEventType.Scroll) {
+            val d = change.scrollDelta
+            val dx = (d.x * WHEEL_NOTCH).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            val dy = (-d.y * WHEEL_NOTCH).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            if (dx != 0 || dy != 0) out(MouseOut.Input(AgentFrame.Scroll(dx, dy)))
+            change.consume()
+            continue
+        }
+        val now = (if (event.buttons.isPrimaryPressed) 1 else 0) or
+            (if (event.buttons.isSecondaryPressed) 2 else 0) or
+            (if (event.buttons.isTertiaryPressed) 4 else 0)
+        for ((bit, button) in BUTTONS) {
+            if ((now xor buttons) and bit != 0) out(MouseOut.Input(AgentFrame.PointerButton(button, pressed = now and bit != 0)))
+        }
+        buttons = now
+        event.changes.forEach { it.consume() }
+    }
+}
+
+/** The icon the destination's catalog has for windows of [appId]; null when none or unreadable. */
+private fun iconFor(catalog: List<RemoteCatalogApp>?, appId: String): Painter? {
+    val app = catalog?.firstOrNull { it.id.equals(appId, true) || it.wmClass?.equals(appId, true) == true } ?: return null
+    val data = app.icon?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() } ?: return null
+    return runCatching {
+        when (app.iconType) {
+            "svg" -> loadSvgPainter(ByteArrayInputStream(data), Density(1f))
+            else -> BitmapPainter(Image.makeFromEncoded(data).toComposeImageBitmap())
+        }
+    }.getOrNull()
+}
+
+/** A wheel notch in the protocol's units. */
+private const val WHEEL_NOTCH = 120f
+
+/** How long a resize of this window rests before the remote window follows. */
+private const val RESIZE_SETTLE_MILLIS = 250L
+
+private val BUTTONS = listOf(
+    1 to InputKeys.BUTTON_LEFT,
+    2 to InputKeys.BUTTON_RIGHT,
+    4 to InputKeys.BUTTON_MIDDLE,
+)

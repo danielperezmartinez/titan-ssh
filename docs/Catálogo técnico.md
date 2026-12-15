@@ -42,7 +42,9 @@ que ninguno de los valores existentes cubra.
   `SftpBrowser`: explorador de archivos del destino y descargas, ADR-0021) ·
   `Escritorio remoto` (ver y controlar el escritorio del destino; se añadió
   con el cliente RDP embebido de ADR-0028, ya retirado, y es la feature del
-  escritorio propio de ADR-0029).
+  escritorio propio de ADR-0029) · `Aplicaciones remotas` (añadido con
+  `AppsTransport`: apps sueltas del destino como ventanas nativas del
+  cliente, ADR-0034).
 - **Ámbito**: `Aplicación` · `Feature` · `Shell`.
 
 <!-- Opcional: si el proyecto tiene una comprobación automatizada del catálogo

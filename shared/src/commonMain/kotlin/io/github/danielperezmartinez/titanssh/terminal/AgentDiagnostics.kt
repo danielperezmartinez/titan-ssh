@@ -82,6 +82,12 @@ object AgentDiagnostics {
     /** Remote desktop (ADR-0029): the destination's system or desktop has no screen capturer yet. */
     const val E_SCREEN_UNSUPPORTED = "E_SCREEN_UNSUPPORTED"
 
+    /**
+     * Remote apps (ADR-0034): the agent has no remote apps mode (a stable
+     * agent), or the destination's desktop is not one it supports yet.
+     */
+    const val E_APPS_UNSUPPORTED = "E_APPS_UNSUPPORTED"
+
     /** Mouse pad: the desktop helper did not start, most often because nobody is signed in. */
     const val E_NO_DESKTOP = "E_NO_DESKTOP"
 
@@ -229,6 +235,9 @@ object AgentDiagnostics {
     /** [describe] for a remote desktop tab, which needs the agent to capture the screen (ADR-0029). */
     fun describeDesktop(issue: AgentIssue): String = render("El escritorio remoto no está disponible: ", issue)
 
+    /** [describe] for a remote apps tab, which needs the agent to capture the apps' windows (ADR-0034). */
+    fun describeApps(issue: AgentIssue): String = render("Las aplicaciones remotas no están disponibles: ", issue)
+
     private fun render(prefix: String, issue: AgentIssue): String {
         val (what, todo) = explain(issue)
         val unknown = todo == UNKNOWN_TODO
@@ -303,6 +312,10 @@ object AgentDiagnostics {
             E_PROTOCOL ->
                 "el agente envió una imagen que esta versión de la app no entiende" to
                     "Actualiza la app; si ya está al día, revisa el detalle."
+            E_APPS_UNSUPPORTED ->
+                "el destino todavía no admite las aplicaciones remotas" to
+                    "Por ahora solo funcionan con un agente canary contra KDE Plasma en Wayland, con la sesión " +
+                    "iniciada en el escritorio; el detalle dice qué falta."
             E_NO_DESKTOP ->
                 "no hay nadie con la sesión iniciada en el escritorio del destino" to
                     "Inicia sesión en el escritorio de ese PC con tu usuario (también vale por escritorio remoto) " +
@@ -329,7 +342,7 @@ object AgentDiagnostics {
     /** The codes whose message depends on the agent's own words (unknown codes show it too). */
     private val SHOWS_DETAIL = setOf(
         E_AGENT_EXIT, E_PTY, E_UPLOAD, E_DAEMON_START, E_DESKTOP_TASK, E_NO_DESKTOP, E_PROTOCOL,
-        E_SCREEN_UNSUPPORTED, E_DESKTOP_INACTIVE, E_SCREEN_CAPTURE,
+        E_SCREEN_UNSUPPORTED, E_DESKTOP_INACTIVE, E_SCREEN_CAPTURE, E_APPS_UNSUPPORTED,
     )
 
     /** A contract code: `E_` and upper-case words. */

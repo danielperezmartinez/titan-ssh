@@ -118,36 +118,7 @@ class RemoteScreen(private val newSurface: (width: Int, height: Int) -> ScreenSu
     }
 
     private fun tile(t: AgentFrame.ScreenTile) {
-        if (t.width <= 0 || t.height <= 0 || t.x + t.width > width || t.y + t.height > height) {
-            throw AgentProtocolException("Tile ${t.width}x${t.height} at ${t.x},${t.y} outside ${width}x$height")
-        }
-        when (t.encoding) {
-            ScreenCodec.ENCODING_FILL -> {
-                if (t.data.size < 3) throw AgentProtocolException("Short FILL tile")
-                val color = rgb(t.data, 0)
-                for (y in t.y until t.y + t.height) {
-                    pixels.fill(color, y * width + t.x, y * width + t.x + t.width)
-                }
-            }
-            ScreenCodec.ENCODING_ZLIB -> {
-                val raw = inflateExactly(t.data, t.width * t.height * 3)
-                var i = 0
-                for (y in t.y until t.y + t.height) {
-                    var p = y * width + t.x
-                    repeat(t.width) {
-                        pixels[p++] = rgb(raw, i)
-                        i += 3
-                    }
-                }
-            }
-            ScreenCodec.ENCODING_JPEG -> {
-                val argb = decodeJpegArgb(t.data, t.width, t.height)
-                for (row in 0 until t.height) {
-                    argb.copyInto(pixels, (t.y + row) * width + t.x, row * t.width, (row + 1) * t.width)
-                }
-            }
-            else -> throw AgentProtocolException("Unknown tile encoding ${t.encoding}")
-        }
+        drawTile(t, pixels, width, height)
         dirtyX0 = minOf(dirtyX0, t.x)
         dirtyY0 = minOf(dirtyY0, t.y)
         dirtyX1 = maxOf(dirtyX1, t.x + t.width)
@@ -190,12 +161,49 @@ class RemoteScreen(private val newSurface: (width: Int, height: Int) -> ScreenSu
         /** Generous bounds that keep a malformed size from allocating gigabytes. */
         const val MAX_SIDE = 16384
         const val MAX_CURSOR = 256
-
-        fun rgb(b: ByteArray, at: Int): Int =
-            OPAQUE_BLACK or ((b[at].toInt() and 0xFF) shl 16) or ((b[at + 1].toInt() and 0xFF) shl 8) or
-                (b[at + 2].toInt() and 0xFF)
     }
 }
+
+/**
+ * Decodes tile [t] into [pixels], an image of [width]×[height] (opaque ARGB,
+ * row after row). Shared by the remote desktop and the remote apps' windows.
+ */
+internal fun drawTile(t: AgentFrame.ScreenTile, pixels: IntArray, width: Int, height: Int) {
+    if (t.width <= 0 || t.height <= 0 || t.x + t.width > width || t.y + t.height > height) {
+        throw AgentProtocolException("Tile ${t.width}x${t.height} at ${t.x},${t.y} outside ${width}x$height")
+    }
+    when (t.encoding) {
+        ScreenCodec.ENCODING_FILL -> {
+            if (t.data.size < 3) throw AgentProtocolException("Short FILL tile")
+            val color = tileRgb(t.data, 0)
+            for (y in t.y until t.y + t.height) {
+                pixels.fill(color, y * width + t.x, y * width + t.x + t.width)
+            }
+        }
+        ScreenCodec.ENCODING_ZLIB -> {
+            val raw = inflateExactly(t.data, t.width * t.height * 3)
+            var i = 0
+            for (y in t.y until t.y + t.height) {
+                var p = y * width + t.x
+                repeat(t.width) {
+                    pixels[p++] = tileRgb(raw, i)
+                    i += 3
+                }
+            }
+        }
+        ScreenCodec.ENCODING_JPEG -> {
+            val argb = decodeJpegArgb(t.data, t.width, t.height)
+            for (row in 0 until t.height) {
+                argb.copyInto(pixels, (t.y + row) * width + t.x, row * t.width, (row + 1) * t.width)
+            }
+        }
+        else -> throw AgentProtocolException("Unknown tile encoding ${t.encoding}")
+    }
+}
+
+private fun tileRgb(b: ByteArray, at: Int): Int =
+    0xFF000000.toInt() or ((b[at].toInt() and 0xFF) shl 16) or ((b[at + 1].toInt() and 0xFF) shl 8) or
+        (b[at + 2].toInt() and 0xFF)
 
 /**
  * How a remote screen of [screenW]×[screenH] fits a view of [viewW]×[viewH]:

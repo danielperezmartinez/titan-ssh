@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import io.github.danielperezmartinez.titanssh.config.AppsSettings
 import io.github.danielperezmartinez.titanssh.config.ConfigController
 import io.github.danielperezmartinez.titanssh.config.GroupScope
 import io.github.danielperezmartinez.titanssh.config.Ids
@@ -224,6 +225,8 @@ private fun SessionForm(
                 type = type,
                 mousepad = mousepad,
                 desktop = desktop,
+                // The apps are picked in the tab, against the destination's catalog.
+                apps = existing?.apps ?: AppsSettings(),
             ),
         )
         onDone()
@@ -250,6 +253,7 @@ private fun SessionForm(
                     SessionType.TERMINAL -> "terminal"
                     SessionType.MOUSEPAD -> "mouse pad"
                     SessionType.SFTP -> "sftp"
+                    SessionType.APPS -> "apps"
                     SessionType.DESKTOP -> "escritorio"
                 }
             })
@@ -268,6 +272,15 @@ private fun SessionForm(
                     "El móvil hace de touchpad y teclado del escritorio del destino. Usa el agente, " +
                         "que se instala solo; en destinos Windows y Linux (X11, y Wayland en KDE, GNOME, sway, " +
                         "Hyprland y otros wlroots) con la sesión iniciada.",
+                )
+            }
+            if (type == SessionType.APPS) {
+                Spacer(Modifier.height(TitanDimens.SpaceXs))
+                Caption(
+                    "Algunas apps del destino, cada ventana como una ventana más de este PC, con su icono en la " +
+                        "barra de tareas. Es la misma instancia que en el escritorio del destino: la puedes usar desde " +
+                        "los dos sitios a la vez. Las apps se eligen en la pestaña al conectar. Experimental: por " +
+                        "ahora, destinos con KDE Plasma en Wayland y la sesión iniciada.",
                 )
             }
             if (type == SessionType.SFTP) {
@@ -296,6 +309,18 @@ private fun SessionForm(
             if (type == SessionType.MOUSEPAD || type == SessionType.DESKTOP) {
                 if (type == SessionType.DESKTOP) DesktopFields(desktop, onDesktop)
                 MousepadFields(mousepad, onMousepad)
+                SectionHeader("Organización")
+                GroupPicker(controller, GroupScope.SESSIONS, config.sessionGroups, groupId, onGroupId)
+                Gap()
+                TitanTextField("Etiquetas (separadas por coma)", tags, onTags, placeholder = "casa, oficina")
+                Gap()
+                TitanTextField("Marcador ASCII", marker, onMarker, placeholder = "[+]")
+                Spacer(Modifier.height(TitanDimens.SpaceSection))
+                return@Column
+            }
+            if (type == SessionType.APPS) {
+                val names = existing?.apps?.apps.orEmpty().joinToString(", ") { it.name }
+                Caption(if (names.isEmpty()) "Apps publicadas: ninguna todavía." else "Apps publicadas: $names.")
                 SectionHeader("Organización")
                 GroupPicker(controller, GroupScope.SESSIONS, config.sessionGroups, groupId, onGroupId)
                 Gap()

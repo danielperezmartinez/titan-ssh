@@ -1,0 +1,106 @@
+package io.github.danielperezmartinez.titanssh.terminal
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The client's copy of a remote apps session (ADR-0034): windows come and go
+ * with the agent's frames, a frame shows only when it ends, and after a
+ * reconnection the same windows keep their keys (so their client windows stay).
+ */
+class RemoteAppsTest {
+
+    private class FakeSurface(override val width: Int, override val height: Int) : ScreenSurface {
+        var writes = 0
+        override fun write(pixels: IntArray, x: Int, y: Int, w: Int, h: Int) {
+            writes++
+        }
+    }
+
+    private fun fill(window: Long, x: Int, y: Int, w: Int, h: Int, r: Int) =
+        AppsFrame.Tile(window, AgentFrame.ScreenTile(x, y, w, h, ScreenCodec.ENCODING_FILL, byteArrayOf(r.toByte(), 0, 0)))
+
+    @Test
+    fun a_window_shows_its_frame_when_it_ends() {
+        val apps = RemoteApps(::FakeSurface)
+        apps.apply(AppsFrame.Window(5, 0, AppsCodec.WINDOW_ACTIVE, "org.kde.konsole", "fish"))
+        val w = apps.windows.value.single()
+        assertEquals("fish", w.title)
+        assertTrue(w.active)
+        apps.apply(AppsFrame.Size(5, 100, 80, 0, 20, 100, 60))
+        apps.apply(fill(5, 0, 0, 100, 80, 0x10))
+        // Nothing shows before the frame ends.
+        assertNull(apps.windows.value.single().surface)
+        assertEquals(AppsFrame.Ack(5, 1), apps.apply(AppsFrame.FrameEnd(5, 1)))
+        val shown = apps.windows.value.single()
+        assertEquals(1, shown.frame)
+        assertEquals(AppsRect(0, 20, 100, 60), shown.content)
+        assertEquals(100, shown.frameWidth)
+        assertEquals(0xFF100000.toInt(), apps.pixelAt(shown.key, 50, 50))
+        assertEquals(5L, apps.numberOf(shown.key))
+
+        apps.apply(AppsFrame.Shape(5, listOf(AppsRect(60, 40, 40, 40))))
+        apps.apply(AppsFrame.FrameEnd(5, 2))
+        assertEquals(listOf(AppsRect(60, 40, 40, 40)), apps.windows.value.single().shape)
+
+        apps.apply(AppsFrame.WindowGone(5))
+        assertTrue(apps.windows.value.isEmpty())
+    }
+
+    @Test
+    fun a_dialog_names_its_owner_by_key() {
+        val apps = RemoteApps(::FakeSurface)
+        apps.apply(AppsFrame.Window(1, 0, 0, "obsidian", "vault"))
+        apps.apply(AppsFrame.Window(2, 1, AppsCodec.WINDOW_DIALOG, "obsidian", "Abrir"))
+        val (main, dialog) = apps.windows.value
+        assertEquals(main.key, dialog.parentKey)
+        assertTrue(dialog.dialog)
+    }
+
+    @Test
+    fun a_reconnection_keeps_the_same_windows() {
+        val apps = RemoteApps(::FakeSurface)
+        apps.apply(AppsFrame.Window(1, 0, 0, "org.kde.konsole", "fish"))
+        apps.apply(AppsFrame.Window(2, 0, 0, "obsidian", "vault"))
+        apps.apply(AppsFrame.Window(3, 0, 0, "obsidian", "notes"))
+        apps.apply(AppsFrame.Size(1, 10, 10, 0, 0, 10, 10))
+        apps.apply(AppsFrame.FrameEnd(1, 1))
+        val before = apps.windows.value.associate { it.title to it.key }
+
+        apps.connectionStarted()
+        assertTrue(apps.windows.value.all { it.stale && it.number == 0L })
+        // The last image stays meanwhile.
+        assertEquals(1, apps.windows.value.first { it.title == "fish" }.frame)
+        // The new connection numbers them anew, and one of them is gone.
+        apps.apply(AppsFrame.Window(1, 0, 0, "obsidian", "notes"))
+        apps.apply(AppsFrame.Window(2, 0, 0, "org.kde.konsole", "fish"))
+        apps.dropStale()
+
+        val after = apps.windows.value.associate { it.title to it.key }
+        assertEquals(setOf("notes", "fish"), after.keys)
+        assertEquals(before["notes"], after["notes"])
+        assertEquals(before["fish"], after["fish"])
+        assertEquals(2L, apps.numberOf(after.getValue("fish")))
+    }
+
+    @Test
+    fun the_catalog_is_sorted_and_a_bad_one_is_empty() {
+        val apps = RemoteApps(::FakeSurface)
+        apps.apply(AppsFrame.Catalog("""[{"id":"b","name":"zeta"},{"id":"a","name":"Alfa","icon":"eA==","iconType":"png","extra":1}]""".encodeToByteArray()))
+        assertEquals(listOf("a", "b"), apps.catalog.value!!.map { it.id })
+        assertEquals("png", apps.catalog.value!!.first().iconType)
+        apps.apply(AppsFrame.Catalog("not json".encodeToByteArray()))
+        assertEquals(emptyList(), apps.catalog.value)
+    }
+
+    @Test
+    fun a_notice_shows_until_dismissed() {
+        val apps = RemoteApps(::FakeSurface)
+        apps.apply(AppsFrame.Notice("E_APP_LAUNCH no"))
+        assertEquals("E_APP_LAUNCH no", apps.notice.value)
+        apps.dismissNotice()
+        assertNull(apps.notice.value)
+    }
+}

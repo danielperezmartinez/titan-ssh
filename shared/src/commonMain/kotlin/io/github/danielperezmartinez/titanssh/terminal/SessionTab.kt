@@ -1,5 +1,6 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
+import io.github.danielperezmartinez.titanssh.AppChannel
 import io.github.danielperezmartinez.titanssh.config.HostAuth
 import io.github.danielperezmartinez.titanssh.config.HostKeyPolicy
 import io.github.danielperezmartinez.titanssh.config.ResilienceLevel
@@ -131,7 +132,7 @@ internal fun needsConnection(
 ): Boolean {
     if (phase != TabPhase.CONNECTED && phase != TabPhase.RECONNECTING) return false
     return when (type) {
-        SessionType.MOUSEPAD, SessionType.DESKTOP -> false
+        SessionType.MOUSEPAD, SessionType.DESKTOP, SessionType.APPS -> false
         SessionType.SFTP -> downloading
         SessionType.TERMINAL -> hasTunnels || when (level) {
             EffectiveLevel.BASE -> true
@@ -330,6 +331,13 @@ class SessionTab(
     val remoteScreen: RemoteScreen? =
         if (resolved.session.type == SessionType.DESKTOP) RemoteScreen(::createScreenSurface) else null
 
+    /** Whether this tab shows remote apps as windows (ADR-0034). */
+    val isApps: Boolean get() = resolved.session.type == SessionType.APPS
+
+    /** The windows of a remote apps tab (ADR-0034); null for the other types. */
+    val remoteApps: RemoteApps? =
+        if (resolved.session.type == SessionType.APPS) RemoteApps(::createScreenSurface) else null
+
     /** Whether this tab is a terminal: not a mouse pad nor a file browser. */
     val isTerminal: Boolean get() = resolved.session.type == SessionType.TERMINAL
 
@@ -351,6 +359,12 @@ class SessionTab(
 
     /** The live `--screen` channel of a remote desktop tab; null while not connected. */
     private var screenLink: ScreenTransport? = null
+
+    /** The live `--apps` channel of a remote apps tab; null while not connected. */
+    private var appsLink: AppsTransport? = null
+
+    /** The apps a remote apps tab publishes now: the session's, or what the user picked since. */
+    private var publishedApps: List<String> = resolved.session.apps.apps.map { it.id }
 
     /**
      * Input events in order, from the UI to the channel. Whatever is still
@@ -564,9 +578,14 @@ class SessionTab(
     fun start() {
         if (connectJob != null) return
         if (!resolved.session.type.offered) {
-            _status.value = TabStatus(TabPhase.FAILED, CANARY_ONLY_DETAIL)
+            val type = resolved.session.type
+            _status.value = TabStatus(
+                TabPhase.FAILED,
+                if (type.experimental && !AppChannel.isCanary) CANARY_ONLY_DETAIL else DESKTOP_ONLY_DETAIL,
+            )
             return
         }
+        if (remoteApps != null) RemoteAppsHub.add(this)
         connectJob = scope.launch { runSession() }
     }
 
@@ -611,6 +630,7 @@ class SessionTab(
         runCatching { agent?.close() }
         runCatching { input?.close() }
         runCatching { screenLink?.close() }
+        runCatching { appsLink?.close() }
         runCatching { shell?.close() }
         runCatching { session?.close() }
     }
@@ -782,6 +802,7 @@ class SessionTab(
             if (paused.value) return AttemptResult.DROPPED
             if (isMousepad) return runMousepad(opened)
             remoteScreen?.let { return runDesktop(it, opened) }
+            remoteApps?.let { return runApps(it, opened) }
             sftp?.let { return runSftp(it, opened) }
             // Tunnels ride the SSH connection itself, whatever carries the PTY.
             sessionTunnels.open(opened)
@@ -1075,6 +1096,64 @@ class SessionTab(
         return if (droppedWithin(opened)) AttemptResult.DROPPED else AttemptResult.CLEAN_EXIT
     }
 
+    /**
+     * The remote apps on [opened] (ADR-0034): install the agent and drive
+     * `titan-agent --apps` until its channel closes, like [runDesktop] with
+     * one window per remote window.
+     */
+    private suspend fun runApps(apps: RemoteApps, opened: SshSession): AttemptResult {
+        val deployer = agentDeployer ?: return appsFailed(
+            AgentIssue(AgentDiagnostics.E_NO_BINARY, "this build has no agent"),
+        )
+        val launch = when (val deployment = deployer.ensureInstalled(opened)) {
+            is AgentDeployment.Unavailable -> return appsFailed(deployment.issue)
+            is AgentDeployment.Ready -> deployment.launch
+        }
+        while (inputQueue.tryReceive().isSuccess) {
+            continue
+        }
+        val quality = when (resolved.session.apps.quality) {
+            DesktopQuality.AUTO -> ScreenCodec.QUALITY_AUTO
+            DesktopQuality.HIGH -> ScreenCodec.QUALITY_LOSSLESS
+            DesktopQuality.LOW -> ScreenCodec.QUALITY_LOW
+        }
+        val transport = AppsTransport(opened, launch, apps, quality, publishedApps) {
+            if (_status.value.phase != TabPhase.CONNECTED) markConnected()
+            _mousepad.value = MousepadStatus(ready = true)
+        }
+        appsLink = transport
+        val pump = scope.launch { for (frame in inputQueue) transport.send(frame) }
+        try {
+            transport.run()
+        } finally {
+            pump.cancel()
+            appsLink = null
+        }
+        transport.unavailable?.let { return appsFailed(it) }
+        _mousepad.value = MousepadStatus()
+        return if (droppedWithin(opened)) AttemptResult.DROPPED else AttemptResult.CLEAN_EXIT
+    }
+
+    private fun appsFailed(issue: AgentIssue): AttemptResult {
+        _mousepad.value = MousepadStatus(issue = issue)
+        _status.value = TabStatus(TabPhase.FAILED, AgentDiagnostics.describeApps(issue))
+        return AttemptResult.FATAL
+    }
+
+    /**
+     * Publishes [apps] in a remote apps tab from now on: the agent shows their
+     * windows and stops showing the others' at once (ADR-0034).
+     */
+    fun publishApps(apps: List<String>) {
+        publishedApps = apps
+        val quality = when (resolved.session.apps.quality) {
+            DesktopQuality.AUTO -> ScreenCodec.QUALITY_AUTO
+            DesktopQuality.HIGH -> ScreenCodec.QUALITY_LOSSLESS
+            DesktopQuality.LOW -> ScreenCodec.QUALITY_LOW
+        }
+        sendInput(AppsFrame.Hello(AppsCodec.VERSION, quality, apps))
+    }
+
     private fun desktopFailed(issue: AgentIssue): AttemptResult {
         _mousepad.value = MousepadStatus(issue = issue)
         _status.value = TabStatus(TabPhase.FAILED, AgentDiagnostics.describeDesktop(issue))
@@ -1092,7 +1171,7 @@ class SessionTab(
      * their order; while the tab is not connected they are dropped.
      */
     fun sendInput(frame: AgentFrame) {
-        if (input == null && screenLink == null) return
+        if (input == null && screenLink == null && appsLink == null) return
         inputQueue.trySend(frame)
     }
 
@@ -1394,7 +1473,10 @@ class SessionTab(
         sessionTunnels.close()
         runCatching { input?.close() }
         runCatching { screenLink?.close() }
+        runCatching { appsLink?.close() }
         runCatching { agent?.close() }
+        remoteApps?.clear()
+        RemoteAppsHub.remove(this)
         runCatching { shell?.close() }
         runCatching { session?.close() }
         input = null
@@ -1406,6 +1488,7 @@ class SessionTab(
 
 /** Status detail of a tab [SessionTab.pause]d in the background. */
 private const val PAUSED_DETAIL = "En pausa en segundo plano: vuelve a conectar al abrir la app"
+private const val DESKTOP_ONLY_DETAIL = "Este tipo de sesión solo se abre en la app de escritorio"
 private const val CANARY_ONLY_DETAIL = "Este tipo de sesión todavía es experimental: solo se abre en titan-ssh canary"
 
 /** Status detail while the platform blocks the app's network. */

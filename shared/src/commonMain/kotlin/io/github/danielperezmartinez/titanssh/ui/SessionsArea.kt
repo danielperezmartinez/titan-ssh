@@ -50,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.zIndex
+import io.github.danielperezmartinez.titanssh.config.AppsSettings
 import io.github.danielperezmartinez.titanssh.config.ConfigController
 import io.github.danielperezmartinez.titanssh.config.DesktopSettings
 import io.github.danielperezmartinez.titanssh.config.ResilienceLevel
@@ -320,7 +321,10 @@ private fun TabContent(
     fullscreen: Boolean = false,
 ) {
     val sftp = tab.sftp
-    if (tab.isMousepad || tab.isDesktop) {
+    val apps = tab.remoteApps
+    if (apps != null) {
+        AppsView(tab, apps, view.savedApps(tab).apps, onPublish = { list -> view.saveApps(tab) { it.copy(apps = list) } }, modifier = modifier)
+    } else if (tab.isMousepad || tab.isDesktop) {
         MousepadView(
             tab, modifier, keyBar = keyBar, onConfigureKeyBar = onConfigureKeyBar, softKeyboard = softKeyboard,
             fullscreen = fullscreen,
@@ -350,6 +354,19 @@ private class SessionViewHooks(
     /** The remote desktop settings saved now for [tab]'s session, or those it opened with. */
     fun savedDesktop(tab: SessionTab): DesktopSettings =
         controller.state.value.sessions.firstOrNull { it.id == tab.resolved.session.id }?.desktop ?: tab.resolved.session.desktop
+
+    /** The remote apps settings saved now for [tab]'s session, or those it opened with (ADR-0034). */
+    @Composable
+    fun savedApps(tab: SessionTab): AppsSettings {
+        val config by controller.state.collectAsState()
+        return config.sessions.firstOrNull { it.id == tab.resolved.session.id }?.apps ?: tab.resolved.session.apps
+    }
+
+    fun saveApps(tab: SessionTab, change: (AppsSettings) -> AppsSettings) {
+        val saved = controller.state.value.sessions.firstOrNull { it.id == tab.resolved.session.id } ?: return
+        val apps = change(saved.apps)
+        if (apps != saved.apps) controller.upsertSession(saved.copy(apps = apps))
+    }
 
     fun saveView(tab: SessionTab, change: (DesktopSettings) -> DesktopSettings) {
         val saved = controller.state.value.sessions.firstOrNull { it.id == tab.resolved.session.id } ?: return

@@ -1,0 +1,241 @@
+package io.github.danielperezmartinez.titanssh.terminal
+
+/**
+ * Frames of a remote apps session (ADR-0034), on `titan-agent --apps` only:
+ * every window of a published app travels on its own as tiles, with its own
+ * flow control. Mirror of `agent/internal/protocol/apps.go`, whose test checks
+ * the same bytes as `AppsFramesTest`. The input frames (POINTER_BUTTON,
+ * SCROLL, TEXT, KEY) travel on the same connection and act on the window the
+ * last [AppsFrame.Pointer] or [AppsFrame.Focus] named.
+ */
+object AppsCodec {
+    /** The remote apps protocol version this client speaks. */
+    const val VERSION = 1
+
+    /** [AppsFrame.Window.flags]: the window has the host's focus. */
+    const val WINDOW_ACTIVE = 1
+
+    /** [AppsFrame.Window.flags]: a transient window of its parent (a dialog). */
+    const val WINDOW_DIALOG = 2
+
+    internal fun decode(type: AgentProtocol.Type, p: ByteArray): AgentFrame {
+        val need = when (type) {
+            AgentProtocol.Type.APPS_HELLO -> 2
+            AgentProtocol.Type.APPS_WINDOW -> 11
+            AgentProtocol.Type.APPS_SIZE -> 16
+            AgentProtocol.Type.APPS_TILE -> 4 + 9
+            AgentProtocol.Type.APPS_FRAME_END, AgentProtocol.Type.APPS_ACK,
+            AgentProtocol.Type.APPS_POINTER, AgentProtocol.Type.APPS_RESIZE -> 8
+            AgentProtocol.Type.APPS_WINDOW_GONE, AgentProtocol.Type.APPS_FOCUS,
+            AgentProtocol.Type.APPS_CLOSE, AgentProtocol.Type.APPS_SHAPE -> 4
+            else -> 0
+        }
+        if (p.size < need) throw AgentProtocolException("Short ${type.name} frame: ${p.size} bytes")
+        val window = if (need >= 4) u32(p, 0) else 0L
+        return when (type) {
+            AgentProtocol.Type.APPS_HELLO -> AppsFrame.Hello(
+                p[0].toInt() and 0xFF,
+                p[1].toInt() and 0xFF,
+                p.copyOfRange(2, p.size).decodeToString().split('\n').filter { it.isNotBlank() },
+            )
+            AgentProtocol.Type.APPS_CATALOG -> AppsFrame.Catalog(p.copyOf())
+            AgentProtocol.Type.APPS_WINDOW -> {
+                val n = u16(p, 9)
+                if (p.size < 11 + n) throw AgentProtocolException("Short APPS_WINDOW app id")
+                AppsFrame.Window(
+                    window = window,
+                    parent = u32(p, 4),
+                    flags = p[8].toInt() and 0xFF,
+                    appId = p.copyOfRange(11, 11 + n).decodeToString(),
+                    title = p.copyOfRange(11 + n, p.size).decodeToString(),
+                )
+            }
+            AgentProtocol.Type.APPS_WINDOW_GONE -> AppsFrame.WindowGone(window)
+            AgentProtocol.Type.APPS_SIZE -> AppsFrame.Size(
+                window, u16(p, 4), u16(p, 6), u16(p, 8), u16(p, 10), u16(p, 12), u16(p, 14),
+            )
+            AgentProtocol.Type.APPS_TILE -> {
+                val t = AgentProtocol.decode(AgentProtocol.Type.SCREEN_TILE, p.copyOfRange(4, p.size)) as AgentFrame.ScreenTile
+                AppsFrame.Tile(window, t)
+            }
+            AgentProtocol.Type.APPS_FRAME_END -> AppsFrame.FrameEnd(window, u32(p, 4))
+            AgentProtocol.Type.APPS_ACK -> AppsFrame.Ack(window, u32(p, 4))
+            AgentProtocol.Type.APPS_POINTER -> AppsFrame.Pointer(window, u16(p, 4), u16(p, 6))
+            AgentProtocol.Type.APPS_FOCUS -> AppsFrame.Focus(window)
+            AgentProtocol.Type.APPS_CLOSE -> AppsFrame.Close(window)
+            AgentProtocol.Type.APPS_RESIZE -> AppsFrame.Resize(window, u16(p, 4), u16(p, 6))
+            AgentProtocol.Type.APPS_LAUNCH -> AppsFrame.Launch(p.decodeToString())
+            AgentProtocol.Type.APPS_NOTICE -> AppsFrame.Notice(p.decodeToString())
+            AgentProtocol.Type.APPS_SHAPE -> AppsFrame.Shape(
+                window,
+                (0 until (p.size - 4) / 8).map { i ->
+                    val at = 4 + 8 * i
+                    AppsRect(u16(p, at), u16(p, at + 2), u16(p, at + 4), u16(p, at + 6))
+                },
+            )
+            else -> throw AgentProtocolException("Not a remote apps frame: ${type.name}")
+        }
+    }
+
+    internal fun payload(f: AppsFrame): ByteArray = when (f) {
+        is AppsFrame.Hello -> byteArrayOf(f.version.toByte(), f.quality.toByte()) +
+            f.apps.joinToString("\n").encodeToByteArray()
+        is AppsFrame.Catalog -> f.json.copyOf()
+        is AppsFrame.Window -> {
+            val id = f.appId.encodeToByteArray()
+            val title = f.title.encodeToByteArray()
+            ByteArray(11 + id.size + title.size).also {
+                putU32(it, 0, f.window)
+                putU32(it, 4, f.parent)
+                it[8] = f.flags.toByte()
+                putU16(it, 9, id.size)
+                id.copyInto(it, 11)
+                title.copyInto(it, 11 + id.size)
+            }
+        }
+        is AppsFrame.WindowGone -> window(f.window)
+        is AppsFrame.Size -> ByteArray(16).also {
+            putU32(it, 0, f.window)
+            listOf(f.width, f.height, f.contentX, f.contentY, f.contentW, f.contentH)
+                .forEachIndexed { i, v -> putU16(it, 4 + 2 * i, v) }
+        }
+        is AppsFrame.Tile -> {
+            val tile = AgentProtocol.encode(f.tile)
+            // The SCREEN_TILE payload, without its own 5-byte header.
+            window(f.window) + tile.copyOfRange(5, tile.size)
+        }
+        is AppsFrame.FrameEnd -> ByteArray(8).also { putU32(it, 0, f.window); putU32(it, 4, f.seq) }
+        is AppsFrame.Ack -> ByteArray(8).also { putU32(it, 0, f.window); putU32(it, 4, f.seq) }
+        is AppsFrame.Pointer -> ByteArray(8).also { putU32(it, 0, f.window); putU16(it, 4, f.x); putU16(it, 6, f.y) }
+        is AppsFrame.Focus -> window(f.window)
+        is AppsFrame.Close -> window(f.window)
+        is AppsFrame.Resize -> ByteArray(8).also {
+            putU32(it, 0, f.window); putU16(it, 4, f.width); putU16(it, 6, f.height)
+        }
+        is AppsFrame.Launch -> f.appId.encodeToByteArray()
+        is AppsFrame.Notice -> f.text.encodeToByteArray()
+        is AppsFrame.Shape -> ByteArray(4 + 8 * f.rects.size).also {
+            putU32(it, 0, f.window)
+            f.rects.forEachIndexed { i, r ->
+                val at = 4 + 8 * i
+                putU16(it, at, r.x); putU16(it, at + 2, r.y); putU16(it, at + 4, r.width); putU16(it, at + 6, r.height)
+            }
+        }
+    }
+
+    private fun window(w: Long) = ByteArray(4).also { putU32(it, 0, w) }
+
+    private fun u16(b: ByteArray, at: Int): Int = ((b[at].toInt() and 0xFF) shl 8) or (b[at + 1].toInt() and 0xFF)
+
+    private fun u32(b: ByteArray, at: Int): Long =
+        ((b[at].toLong() and 0xFF) shl 24) or ((b[at + 1].toLong() and 0xFF) shl 16) or
+            ((b[at + 2].toLong() and 0xFF) shl 8) or (b[at + 3].toLong() and 0xFF)
+
+    private fun putU16(b: ByteArray, at: Int, v: Int) {
+        require(v in 0..0xFFFF) { "u16 out of range: $v" }
+        b[at] = (v ushr 8).toByte()
+        b[at + 1] = v.toByte()
+    }
+
+    private fun putU32(b: ByteArray, at: Int, v: Long) {
+        b[at] = (v ushr 24).toByte()
+        b[at + 1] = (v ushr 16).toByte()
+        b[at + 2] = (v ushr 8).toByte()
+        b[at + 3] = v.toByte()
+    }
+}
+
+/** A rectangle of a remote window's frame, in pixels. */
+data class AppsRect(val x: Int, val y: Int, val width: Int, val height: Int)
+
+/** The remote apps frames (see [AppsCodec]); windows are the agent's numbers for this connection. */
+sealed interface AppsFrame : AgentFrame {
+    /** Client → agent, first frame: the protocol [version], the JPEG [quality] (as `SCREEN_HELLO`) and the published [apps]. Sent again to change them. */
+    data class Hello(val version: Int, val quality: Int, val apps: List<String>) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_HELLO
+    }
+
+    /** Agent → client: the host's apps as JSON; empty from the client asks for it. */
+    class Catalog(val json: ByteArray = ByteArray(0)) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_CATALOG
+        override fun equals(other: Any?) = other is Catalog && json.contentEquals(other.json)
+        override fun hashCode() = json.contentHashCode()
+    }
+
+    /** Agent → client: [window] appeared or changed. [parent] 0 is none; [flags] are `AppsCodec.WINDOW_*`. */
+    data class Window(val window: Long, val parent: Long, val flags: Int, val appId: String, val title: String) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_WINDOW
+    }
+
+    /** Agent → client: [window] closed. */
+    data class WindowGone(val window: Long) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_WINDOW_GONE
+    }
+
+    /**
+     * Agent → client: [window]'s frame is [width]×[height] and its client area
+     * the content rectangle inside it; the rest is the host's decoration or
+     * popups. A whole frame follows.
+     */
+    data class Size(
+        val window: Long,
+        val width: Int,
+        val height: Int,
+        val contentX: Int,
+        val contentY: Int,
+        val contentW: Int,
+        val contentH: Int,
+    ) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_SIZE
+    }
+
+    /** Agent → client: one rectangle of [window]'s next frame. */
+    data class Tile(val window: Long, val tile: AgentFrame.ScreenTile) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_TILE
+    }
+
+    /** Agent → client: [window]'s frame [seq] is complete. */
+    data class FrameEnd(val window: Long, val seq: Long) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_FRAME_END
+    }
+
+    /** Client → agent: [window]'s frame [seq] was shown. */
+    data class Ack(val window: Long, val seq: Long) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_ACK
+    }
+
+    /** Client → agent: the pointer is over ([x], [y]) of [window]'s frame; buttons and wheel act there. */
+    data class Pointer(val window: Long, val x: Int, val y: Int) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_POINTER
+    }
+
+    /** Client → agent: activate [window]; keys go to it. */
+    data class Focus(val window: Long) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_FOCUS
+    }
+
+    /** Client → agent: close [window], as its close button would. */
+    data class Close(val window: Long) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_CLOSE
+    }
+
+    /** Client → agent: resize [window]'s client area. */
+    data class Resize(val window: Long, val width: Int, val height: Int) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_RESIZE
+    }
+
+    /** Client → agent: start published app [appId]. */
+    data class Launch(val appId: String) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_LAUNCH
+    }
+
+    /** Agent → client: `<code> <message>`, something the user should know (a launch that failed). */
+    data class Notice(val text: String) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_NOTICE
+    }
+
+    /** Agent → client: the opaque parts of [window]'s frame outside its client area (popups); sent when they change. */
+    data class Shape(val window: Long, val rects: List<AppsRect>) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_SHAPE
+    }
+}

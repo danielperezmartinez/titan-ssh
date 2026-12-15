@@ -68,6 +68,24 @@ object AgentProtocol {
         CURSOR_SHAPE(20),
         CURSOR_POS(21),
         POINTER_TO(22),
+
+        // Frames of a remote apps session (ADR-0034), on `--apps` only
+        // ([AppsCodec]); the input frames travel on the same connection.
+        APPS_HELLO(23),
+        APPS_CATALOG(24),
+        APPS_WINDOW(25),
+        APPS_WINDOW_GONE(26),
+        APPS_SIZE(27),
+        APPS_TILE(28),
+        APPS_FRAME_END(29),
+        APPS_ACK(30),
+        APPS_POINTER(31),
+        APPS_FOCUS(32),
+        APPS_CLOSE(33),
+        APPS_RESIZE(34),
+        APPS_LAUNCH(35),
+        APPS_NOTICE(36),
+        APPS_SHAPE(37),
         ;
 
         companion object {
@@ -174,6 +192,10 @@ object AgentProtocol {
         )
         Type.CURSOR_POS -> AgentFrame.CursorPos(readI16(payload, 0), readI16(payload, 2), payload[4].toInt() != 0)
         Type.POINTER_TO -> AgentFrame.PointerTo(readU16(payload, 0), readU16(payload, 2))
+        Type.APPS_HELLO, Type.APPS_CATALOG, Type.APPS_WINDOW, Type.APPS_WINDOW_GONE, Type.APPS_SIZE,
+        Type.APPS_TILE, Type.APPS_FRAME_END, Type.APPS_ACK, Type.APPS_POINTER, Type.APPS_FOCUS,
+        Type.APPS_CLOSE, Type.APPS_RESIZE, Type.APPS_LAUNCH, Type.APPS_NOTICE, Type.APPS_SHAPE,
+        -> AppsCodec.decode(type, payload)
     }
 
     private const val HEADER_SIZE = 5
@@ -236,6 +258,7 @@ object AgentProtocol {
             it[4] = if (visible) 1 else 0
         }
         is AgentFrame.PointerTo -> ByteArray(4).also { writeU16(it, 0, x); writeU16(it, 2, y) }
+        is AppsFrame -> AppsCodec.payload(this)
     }
 
     // --- big-endian fixed-width helpers -------------------------------------

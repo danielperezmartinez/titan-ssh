@@ -2,6 +2,7 @@ package io.github.danielperezmartinez.titanssh.config
 
 import io.github.danielperezmartinez.titanssh.AppChannel
 import io.github.danielperezmartinez.titanssh.secret.SshKeyType
+import io.github.danielperezmartinez.titanssh.terminal.isAndroidRuntime
 import kotlinx.serialization.Serializable
 
 /**
@@ -290,14 +291,14 @@ data class Host(
  * the canary (ADR-0027). The stable app can still hold a session of such a type
  * (a configuration imported from the canary): it lists it, but does not open it.
  */
-val SessionType.offered: Boolean get() = !experimental || AppChannel.isCanary
+val SessionType.offered: Boolean get() = (!experimental || AppChannel.isCanary) && !(desktopOnly && isAndroidRuntime())
 
 /**
  * What a session opens (ADR-0016). An [experimental] type is still being
  * compared on real devices: only the canary offers it ([offered]).
  */
 @Serializable
-enum class SessionType(val experimental: Boolean = false) {
+enum class SessionType(val experimental: Boolean = false, val desktopOnly: Boolean = false) {
     /** A terminal on the destination's shell. */
     TERMINAL,
 
@@ -323,7 +324,32 @@ enum class SessionType(val experimental: Boolean = false) {
      * terminal fields are kept, as with [MOUSEPAD].
      */
     DESKTOP,
+
+    /**
+     * Some apps of the destination as windows of this computer, through
+     * `titan-agent --apps` (ADR-0034): the same instance as on the
+     * destination's desktop, usable from both at once. Only [Session.apps]
+     * applies. Experimental, and only on the desktop app.
+     */
+    APPS(experimental = true, desktopOnly = true),
 }
+
+/** One app of the destination that a remote apps session shows (ADR-0034). */
+@Serializable
+data class PublishedApp(
+    /** Its id on the destination: the `.desktop` file's name without the extension. */
+    val id: String,
+    /** The name the destination's catalog gave it, to show before connecting. */
+    val name: String = id,
+)
+
+/** A remote apps session's own settings (ADR-0034). */
+@Serializable
+data class AppsSettings(
+    /** The apps whose windows the session shows; empty until the user picks some. */
+    val apps: List<PublishedApp> = emptyList(),
+    val quality: DesktopQuality = DesktopQuality.AUTO,
+)
 
 /** How sharp a remote desktop's image is against the bandwidth it takes (ADR-0029). */
 enum class DesktopQuality {
@@ -426,6 +452,8 @@ data class Session(
     val mousepad: MousepadSettings = MousepadSettings(),
     /** A field with a default, so the configuration version does not change (ADR-0029). */
     val desktop: DesktopSettings = DesktopSettings(),
+    /** A field with a default, so the configuration version does not change (ADR-0034). */
+    val apps: AppsSettings = AppsSettings(),
     /** What launching it again does while it has instances (ADR-0020). */
     val reopen: ReopenMode = ReopenMode.ASK,
 )

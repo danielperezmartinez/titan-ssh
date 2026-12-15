@@ -16,6 +16,7 @@ import io.github.danielperezmartinez.titanssh.AppChannel
 import io.github.danielperezmartinez.titanssh.ssh.DesktopHardwareKeys
 import io.github.danielperezmartinez.titanssh.ui.LocalSystemFullscreen
 import io.github.danielperezmartinez.titanssh.ui.LocalWindowMinimized
+import io.github.danielperezmartinez.titanssh.ui.RemoteAppWindows
 import io.github.danielperezmartinez.titanssh.update.AppUpdates
 import javax.imageio.ImageIO
 
@@ -64,4 +65,6 @@ private fun desktopApp() = application {
             App()
         }
     }
+    // Each window of a remote apps tab is a window of its own (ADR-0034).
+    RemoteAppWindows()
 }

@@ -9,7 +9,7 @@ Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-15T16:56:30+01:00
+Última modificación: 2026-12-15T18:50:00+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -169,6 +169,42 @@ desarrollo que habla el protocolo y guarda las ventanas en PNG):
 Sigue pendiente: el origen del fotograma cuando un menú se sale por
 arriba o por la izquierda, HiDPI (se supone escala 1), si una minimizada
 se actualiza, apps XWayland y el cliente de escritorio.
+
+### Cliente de escritorio, 2026-12-15
+
+Tipo de sesión `SessionType.APPS` (experimental, solo canary y solo en la app
+de escritorio; en Android sale «Este tipo de sesión solo se abre en la app de
+escritorio»). La sesión guarda las apps publicadas en `Session.apps`
+(`AppsSettings`: ids, nombres y calidad). Piezas, en el catálogo:
+[[AppsTransport]] (canal `--apps`, modelo `RemoteApps`), [[AppsView]] (la
+pestaña: apps publicadas, abrir una app en el destino, elegir del catálogo)
+y [[RemoteAppWindows]] (una ventana nativa por ventana remota). Las tramas
+`APPS_*` dan los mismos bytes que el agente (`AppsFramesTest`).
+
+Probado en este PC con el agente real como proceso local (sin SSH), cliente
+y destino en el mismo escritorio:
+
+- `AppsTransportLocalTest`: catálogo con Konsole y su icono, las ventanas
+  abiertas de verdad, abrir una Konsole desde el cliente y cerrarla desde
+  el cliente, y una segunda conexión que conserva las claves de las ventanas.
+- Ventana nativa de KCalc: se ve igual que la real, sin sus decoraciones;
+  7 + 8 = con clics en la copia da 15 en la real.
+- Tamaño: si la real cambia de tamaño, la copia la sigue al píxel. Al
+  revés no se pudo probar: el redimensionado sintético de KWin (script o
+  arrastre del borde con fake_input) cambia el marco de la ventana Java
+  pero AWT no se entera y no vuelve a maquetar. Queda para la prueba desde
+  Windows.
+- Menús que se salen: el menú «Preferencias» de una KCalc estrecha abrió su
+  ventana emergente junto a la copia. Una ventana transparente de AWT no se
+  ve en KWin, así que son opacas; con una ventana sintética se comprobó que
+  la emergente cae en su sitio y con su contenido.
+- Teclado: no se puede probar en el mismo escritorio, porque cada clic hace
+  que el agente active la ventana real y la copia pierde el foco.
+
+Pendiente: la prueba real desde el PC Windows con un build canary
+(Konsole y Obsidian, teclado con acentos y AltGr, rueda, redimensionar
+desde el cliente, microcortes), portapapeles de texto, publicar una app a
+mano (hoy solo del catálogo) y HiDPI.
 
 ## Criterios de finalización
 

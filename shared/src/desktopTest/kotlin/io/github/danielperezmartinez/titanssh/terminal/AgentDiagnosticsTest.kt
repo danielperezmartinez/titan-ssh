@@ -109,6 +109,15 @@ class AgentDiagnosticsTest {
         assertTrue(AgentDiagnostics.describeDesktop(AgentIssue("E_SCREEN_CAPTURE", "pipewire: no format")).contains("Detalle: pipewire"))
     }
 
+    @Test
+    fun describes_the_remote_apps_code() {
+        val text = AgentDiagnostics.describeApps(AgentIssue("E_APPS_UNSUPPORTED", "this agent has no remote apps mode"))
+        assertTrue(text.startsWith("Las aplicaciones remotas no están disponibles: "), text)
+        assertTrue(text.contains("Detalle: this agent has no remote apps mode"), text)
+        assertTrue(text.endsWith("(E_APPS_UNSUPPORTED)"), text)
+        assertFalse(text.contains("desconocido"), text)
+    }
+
     /** An agent channel that plays back [frames] and [stderr], then ends with [exitStatus]. */
     private class ScriptedExec(
         frames: List<AgentFrame>,
