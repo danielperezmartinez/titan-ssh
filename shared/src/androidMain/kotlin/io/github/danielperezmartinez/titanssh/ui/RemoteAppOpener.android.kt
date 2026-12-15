@@ -1,5 +1,6 @@
 package io.github.danielperezmartinez.titanssh.ui
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.caverock.androidsvg.SVG
 import io.github.danielperezmartinez.titanssh.config.PublishedApp
 import io.github.danielperezmartinez.titanssh.terminal.RemoteAppWindow
+import io.github.danielperezmartinez.titanssh.terminal.RemoteAppsHub
 import io.github.danielperezmartinez.titanssh.terminal.RemoteCatalogApp
 import io.github.danielperezmartinez.titanssh.terminal.SessionTab
 
@@ -28,6 +30,7 @@ import io.github.danielperezmartinez.titanssh.terminal.SessionTab
  * remote apps (ADR-0035), started by class name from here.
  */
 object RemoteAppContract {
+    private const val SCHEME = "titan-app"
     private const val PACKAGE = "io.github.danielperezmartinez.titanssh.android"
     private const val WINDOW_ACTIVITY = "$PACKAGE.RemoteAppActivity"
     private const val OPEN_ACTIVITY = "$PACKAGE.OpenRemoteAppActivity"
@@ -40,11 +43,32 @@ object RemoteAppContract {
     /** Shows [window] of [tab]: its data is the window's own, so each has one task in recents. */
     fun window(context: Context, tab: SessionTab, window: RemoteAppWindow): Intent = Intent(Intent.ACTION_VIEW)
         .setClassName(context.packageName, WINDOW_ACTIVITY)
-        .setData(Uri.Builder().scheme("titan-app").authority(tab.id).appendPath(window.key.toString()).build())
+        .setData(
+            Uri.Builder().scheme(SCHEME).authority(tab.id).appendPath(window.key.toString())
+                .appendQueryParameter(EXTRA_SESSION, tab.resolved.session.id)
+                .appendQueryParameter(EXTRA_APP, window.appId)
+                .build(),
+        )
         .putExtra(EXTRA_TAB, tab.id)
         .putExtra(EXTRA_WINDOW, window.key)
         .putExtra(EXTRA_SESSION, tab.resolved.session.id)
         .putExtra(EXTRA_APP, window.appId)
+
+    /**
+     * Takes out of recents the windows of the same app whose tab is gone: they
+     * stay there when Android ends the process, and this one replaces them.
+     * Those of other apps stay, as they still bring their app back.
+     */
+    fun dropStale(context: Context, tab: SessionTab, window: RemoteAppWindow) {
+        val alive = RemoteAppsHub.tabs.value.mapTo(mutableSetOf(tab.id)) { it.id }
+        val tasks = context.getSystemService(ActivityManager::class.java)?.appTasks ?: return
+        for (task in tasks) runCatching {
+            val data = task.taskInfo?.baseIntent?.data?.takeIf { it.scheme == SCHEME } ?: return@runCatching
+            val same = data.getQueryParameter(EXTRA_SESSION) == tab.resolved.session.id &&
+                data.getQueryParameter(EXTRA_APP) == window.appId
+            if (same && data.authority !in alive) task.finishAndRemoveTask()
+        }
+    }
 
     /** Opens app [appId] of the saved session [sessionId], connecting if needed. */
     fun open(context: Context, sessionId: String, appId: String): Intent = Intent(Intent.ACTION_VIEW)
@@ -61,8 +85,10 @@ actual fun remoteAppOpener(): RemoteAppOpener? {
 }
 
 private class AndroidRemoteAppOpener(private val context: Context) : RemoteAppOpener {
-    override fun open(tab: SessionTab, window: RemoteAppWindow) =
+    override fun open(tab: SessionTab, window: RemoteAppWindow) {
+        RemoteAppContract.dropStale(context, tab, window)
         context.startActivity(RemoteAppContract.window(context, tab, window))
+    }
 
     override fun pin(tab: SessionTab, app: PublishedApp, entry: RemoteCatalogApp?) {
         val shortcuts = context.getSystemService(ShortcutManager::class.java)

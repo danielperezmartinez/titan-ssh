@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -205,6 +206,8 @@ fun RemoteAppScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .clipToBounds()
+                // The frame's own empty parts are black.
+                .background(Color.Black)
                 .focusRequester(surfaceFocus)
                 .onPreviewKeyEvent { event ->
                     val frames = hardware.frames(event) ?: return@onPreviewKeyEvent false
