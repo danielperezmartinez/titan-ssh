@@ -16,9 +16,8 @@ class SessionTypeOfferTest {
     }
 
     @Test
-    fun remote_apps_are_an_experimental_desktop_only_type() {
+    fun remote_apps_are_an_experimental_type() {
         assertTrue(SessionType.APPS.experimental)
-        assertTrue(SessionType.APPS.desktopOnly)
     }
 
     @Test

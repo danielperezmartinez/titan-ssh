@@ -56,7 +56,7 @@ import kotlin.math.roundToInt
 
 /**
  * The bar above the keyboard, shared by the terminal and the mouse pad: the
- * user's [keys] scroll sideways, and `[*]` (opens [KeyBarEditor]), `[abc]`
+ * user's [keys] scroll sideways, and `[*]` (opens [KeyBarEditor], when [onConfigure] is given), `[abc]`
  * (flips the keyboard's [suggestions], when [onToggleSuggestions] is given) and
  * `[kbd]` (raises or hides the system keyboard, when [onToggleKeyboard] is
  * given) stay pinned on the right. A modifier lights up while it is in [sticky]; in the
@@ -69,7 +69,7 @@ internal fun KeyBarRow(
     inTerminal: Boolean,
     sticky: Int,
     onKey: (KeyBarKey) -> Unit,
-    onConfigure: () -> Unit,
+    onConfigure: (() -> Unit)?,
     keyboardVisible: Boolean,
     onToggleKeyboard: (() -> Unit)?,
     suggestions: Boolean = false,
@@ -98,7 +98,7 @@ internal fun KeyBarRow(
             }
         }
         Spacer(Modifier.width(TitanDimens.SpaceXs))
-        AccessoryButton("[*]", active = false, onClick = onConfigure)
+        if (onConfigure != null) AccessoryButton("[*]", active = false, onClick = onConfigure)
         if (onToggleSuggestions != null) {
             Spacer(Modifier.width(TitanDimens.SpaceXs))
             AccessoryButton("[abc]", active = suggestions, onClick = onToggleSuggestions)

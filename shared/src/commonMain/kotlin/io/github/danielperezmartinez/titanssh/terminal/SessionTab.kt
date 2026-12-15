@@ -1,6 +1,5 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
-import io.github.danielperezmartinez.titanssh.AppChannel
 import io.github.danielperezmartinez.titanssh.config.HostAuth
 import io.github.danielperezmartinez.titanssh.config.HostKeyPolicy
 import io.github.danielperezmartinez.titanssh.config.ResilienceLevel
@@ -578,14 +577,10 @@ class SessionTab(
     fun start() {
         if (connectJob != null) return
         if (!resolved.session.type.offered) {
-            val type = resolved.session.type
-            _status.value = TabStatus(
-                TabPhase.FAILED,
-                if (type.experimental && !AppChannel.isCanary) CANARY_ONLY_DETAIL else DESKTOP_ONLY_DETAIL,
-            )
+            _status.value = TabStatus(TabPhase.FAILED, CANARY_ONLY_DETAIL)
             return
         }
-        if (remoteApps != null) RemoteAppsHub.add(this)
+        if (remoteApps != null) RemoteAppsHub.add(this, scope.coroutineContext[Job])
         connectJob = scope.launch { runSession() }
     }
 
@@ -1484,7 +1479,6 @@ class SessionTab(
 
 /** Status detail of a tab [SessionTab.pause]d in the background. */
 private const val PAUSED_DETAIL = "En pausa en segundo plano: vuelve a conectar al abrir la app"
-private const val DESKTOP_ONLY_DETAIL = "Este tipo de sesión solo se abre en la app de escritorio"
 private const val CANARY_ONLY_DETAIL = "Este tipo de sesión todavía es experimental: solo se abre en titan-ssh canary"
 
 /** Status detail while the platform blocks the app's network. */

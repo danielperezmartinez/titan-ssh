@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import io.github.danielperezmartinez.titanssh.ui.AppActivities
 import io.github.danielperezmartinez.titanssh.ui.LocalSystemFullscreen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +21,8 @@ import io.github.danielperezmartinez.titanssh.ssh.SshAndroidCrypto
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Counts this activity and the remote apps' as one app on screen (ADR-0035).
+        AppActivities.install(application)
         // Give the shared SecretStore its application Context before anything can
         // build it (ADR-0001). Uses the application context, so no Activity leak.
         AndroidSecretStoreContext.init(applicationContext)

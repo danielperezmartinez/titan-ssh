@@ -2,7 +2,6 @@ package io.github.danielperezmartinez.titanssh.config
 
 import io.github.danielperezmartinez.titanssh.AppChannel
 import io.github.danielperezmartinez.titanssh.secret.SshKeyType
-import io.github.danielperezmartinez.titanssh.terminal.isAndroidRuntime
 import kotlinx.serialization.Serializable
 
 /**
@@ -291,14 +290,14 @@ data class Host(
  * the canary (ADR-0027). The stable app can still hold a session of such a type
  * (a configuration imported from the canary): it lists it, but does not open it.
  */
-val SessionType.offered: Boolean get() = (!experimental || AppChannel.isCanary) && !(desktopOnly && isAndroidRuntime())
+val SessionType.offered: Boolean get() = !experimental || AppChannel.isCanary
 
 /**
  * What a session opens (ADR-0016). An [experimental] type is still being
  * compared on real devices: only the canary offers it ([offered]).
  */
 @Serializable
-enum class SessionType(val experimental: Boolean = false, val desktopOnly: Boolean = false) {
+enum class SessionType(val experimental: Boolean = false) {
     /** A terminal on the destination's shell. */
     TERMINAL,
 
@@ -326,12 +325,12 @@ enum class SessionType(val experimental: Boolean = false, val desktopOnly: Boole
     DESKTOP,
 
     /**
-     * Some apps of the destination as windows of this computer, through
+     * Some apps of the destination as windows of this device, through
      * `titan-agent --apps` (ADR-0034): the same instance as on the
      * destination's desktop, usable from both at once. Only [Session.apps]
-     * applies. Experimental, and only on the desktop app.
+     * applies. Experimental.
      */
-    APPS(experimental = true, desktopOnly = true),
+    APPS(experimental = true),
 }
 
 /** One app of the destination that a remote apps session shows (ADR-0034). */

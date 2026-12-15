@@ -34,6 +34,7 @@ import io.github.danielperezmartinez.titanssh.terminal.MousepadMotion
 import io.github.danielperezmartinez.titanssh.config.TerminalAppearance
 import io.github.danielperezmartinez.titanssh.config.Tunnel
 import io.github.danielperezmartinez.titanssh.config.TunnelType
+import io.github.danielperezmartinez.titanssh.terminal.isAndroidRuntime
 import io.github.danielperezmartinez.titanssh.theme.TitanColors
 import io.github.danielperezmartinez.titanssh.theme.TitanDimens
 
@@ -281,8 +282,9 @@ private fun SessionForm(
             if (type == SessionType.APPS) {
                 Spacer(Modifier.height(TitanDimens.SpaceXs))
                 Caption(
-                    "Algunas apps del destino, cada ventana como una ventana más de este PC, con su icono en la " +
-                        "barra de tareas. Es la misma instancia que en el escritorio del destino: la puedes usar desde " +
+                    (if (isAndroidRuntime()) "Algunas apps del destino como apps del móvil, con su entrada en recientes y, si " +
+                        "quieres, un acceso directo en el inicio. " else "Algunas apps del destino, cada ventana como una " +
+                        "ventana más de este PC, con su icono en la barra de tareas. ") + "Es la misma instancia que en el escritorio del destino: la puedes usar desde " +
                         "los dos sitios a la vez. Las apps se eligen en la pestaña al conectar. Experimental: por " +
                         "ahora, destinos con KDE Plasma en Wayland y la sesión iniciada.",
                 )

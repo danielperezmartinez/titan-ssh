@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,7 +40,14 @@ import io.github.danielperezmartinez.titanssh.terminal.AgentWatch
 import io.github.danielperezmartinez.titanssh.terminal.BackgroundConnections
 import io.github.danielperezmartinez.titanssh.terminal.CredentialResolver
 import io.github.danielperezmartinez.titanssh.terminal.createAgentWatchStore
+import io.github.danielperezmartinez.titanssh.config.SessionType
+import io.github.danielperezmartinez.titanssh.config.resolve
+import io.github.danielperezmartinez.titanssh.terminal.RemoteAppsHub
 import io.github.danielperezmartinez.titanssh.terminal.SessionManager
+import io.github.danielperezmartinez.titanssh.terminal.TabPhase
+import io.github.danielperezmartinez.titanssh.terminal.openAppWindow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import io.github.danielperezmartinez.titanssh.terminal.createAgentDeployer
 import io.github.danielperezmartinez.titanssh.terminal.networkBlocked
 import io.github.danielperezmartinez.titanssh.terminal.networkRestored
@@ -126,6 +134,14 @@ fun AppShell() {
                 config = controller,
             )
         }
+        // ADR-0035: on a phone each remote app's window is an activity of its
+        // own. They read the configuration here, and a launcher shortcut asks
+        // for its app here too, as the sessions live in this composition.
+        DisposableEffect(controller) {
+            RemoteAppsHub.controller = controller
+            onDispose { if (RemoteAppsHub.controller === controller) RemoteAppsHub.controller = null }
+        }
+        val appOpener = remoteAppOpener()
         // The agent panel's destination, and the screen it goes back to.
         var agentHost by remember { mutableStateOf<AgentHost?>(null) }
         var agentReturn by remember { mutableStateOf(Screen.SESSIONS) }
@@ -137,6 +153,32 @@ fun AppShell() {
         // Set while Configuración is open from the empty launcher's shortcut,
         // so it starts on the Sesiones tab instead of Hosts.
         var configOnSessions by remember { mutableStateOf(false) }
+
+        if (appOpener != null) {
+            LaunchedEffect(Unit) {
+                for (request in RemoteAppsHub.requests) {
+                    controller.loaded.first { it }
+                    val config = controller.state.value
+                    val resolved = config.sessions.firstOrNull { it.id == request.sessionId && it.type == SessionType.APPS }
+                        ?.let { runCatching { config.resolve(it) }.getOrNull() }
+                    if (resolved == null) {
+                        appOpener.sessionGone()
+                        continue
+                    }
+                    screen = Screen.SESSIONS
+                    val open = sessionManager.tabs.value.firstOrNull { it.isApps && it.resolved.session.id == request.sessionId }
+                    val tab = if (open != null) {
+                        sessionManager.activate(open.id)
+                        if (open.status.value.phase == TabPhase.FAILED || open.status.value.phase == TabPhase.DISCONNECTED) open.reconnectNow()
+                        open
+                    } else {
+                        sessionManager.open(resolved)
+                    }
+                    // On its own, so a slow destination does not hold the next request.
+                    launch { tab.openAppWindow(request.appId)?.let { appOpener.open(tab, it) } }
+                }
+            }
+        }
 
         // A remote desktop in full screen hides the header too; the platform
         // follows it ([LocalSystemFullscreen]) and it ends off Sesiones.

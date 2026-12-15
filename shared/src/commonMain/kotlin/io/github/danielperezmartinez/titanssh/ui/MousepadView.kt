@@ -28,7 +28,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import io.github.danielperezmartinez.titanssh.config.DesktopSettings
@@ -85,7 +84,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.danielperezmartinez.titanssh.terminal.AgentFrame
 import io.github.danielperezmartinez.titanssh.terminal.InputKeys
-import io.github.danielperezmartinez.titanssh.terminal.KeyBarAction
 import io.github.danielperezmartinez.titanssh.terminal.KeyBarKey
 import io.github.danielperezmartinez.titanssh.terminal.MousepadMotion
 import io.github.danielperezmartinez.titanssh.terminal.MousepadStatus
@@ -188,42 +186,9 @@ fun MousepadView(
     }
     var hovering by remember { mutableStateOf(false) }
 
-    // Sticky modifiers (InputKeys.MOD_*) for the next key or character.
-    var sticky by remember(tab.id) { mutableIntStateOf(0) }
-    // Win was toggled on and nothing was typed since: toggling it off taps it
-    // alone, which opens the Start menu, as on a real keyboard.
-    var winAlone by remember(tab.id) { mutableStateOf(false) }
-
     fun send(frame: AgentFrame) = tab.sendInput(frame)
 
-    fun consumeSticky(): Int = sticky.also {
-        sticky = 0
-        winAlone = false
-    }
-
-    fun sendKey(key: Int) = send(AgentFrame.Key(key, consumeSticky()))
-
-    fun sendText(text: String) = MousepadTyping.typed(text, consumeSticky()).forEach(::send)
-
-    fun toggleModifier(mod: Int) {
-        if (sticky and mod != 0) {
-            sticky = sticky and mod.inv()
-            if (mod == InputKeys.MOD_META && winAlone) send(AgentFrame.Key(InputKeys.META))
-            if (mod == InputKeys.MOD_META) winAlone = false
-        } else {
-            sticky = sticky or mod
-            winAlone = mod == InputKeys.MOD_META
-        }
-    }
-
-    // A key bar key: a modifier toggles, the rest go out with the sticky ones.
-    fun pressKey(key: KeyBarKey) {
-        when (val action = key.action) {
-            is KeyBarAction.Modifier -> toggleModifier(action.mod)
-            KeyBarAction.Paste -> clipboard.getText()?.text?.let { MousepadTyping.pasted(it).forEach(::send) }
-            else -> key.desktopFrames(consumeSticky())?.forEach(::send)
-        }
-    }
+    val typing = remember(tab.id) { StickyTyping(tab::sendInput) }
 
     fun click(button: Int) {
         send(AgentFrame.PointerButton(button, pressed = true))
@@ -525,8 +490,8 @@ fun MousepadView(
                 KeyBarRow(
                     keys = keyBar,
                     inTerminal = false,
-                    sticky = sticky,
-                    onKey = { key -> pressKey(key) },
+                    sticky = typing.sticky,
+                    onKey = { key -> typing.press(key) { clipboard.getText()?.text } },
                     onConfigure = onConfigureKeyBar,
                     keyboardVisible = keyboardVisible,
                     onToggleKeyboard = {
@@ -543,9 +508,9 @@ fun MousepadView(
                 SoftKeyboardCapture(
                     focusRequester = keyboardFocus,
                     suggestions = softKeyboard.suggestions,
-                    onText = { sendText(it) },
-                    onEnter = { sendKey(InputKeys.ENTER) },
-                    onBackspace = { sendKey(InputKeys.BACKSPACE) },
+                    onText = { typing.text(it) },
+                    onEnter = { typing.key(InputKeys.ENTER) },
+                    onBackspace = { typing.key(InputKeys.BACKSPACE) },
                 )
             }
         }

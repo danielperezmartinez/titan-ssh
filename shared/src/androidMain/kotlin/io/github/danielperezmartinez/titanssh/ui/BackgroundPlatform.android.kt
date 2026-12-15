@@ -2,11 +2,13 @@ package io.github.danielperezmartinez.titanssh.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,28 +34,60 @@ object KeepAliveServiceContract {
 }
 
 /**
- * Follows the hosting activity's lifecycle: visible from `ON_START` to
- * `ON_STOP`. Locking the screen stops the activity, so it counts as the
+ * The app's activities on screen, counted together: a remote app's window has
+ * an activity of its own (ADR-0035), and while one shows the app is not in the
+ * background although its main activity is stopped. Going from one to another
+ * never counts zero: Android starts the next before it stops the last.
+ */
+object AppActivities : Application.ActivityLifecycleCallbacks {
+    private var started = 0
+    private var installed = false
+    private val listeners = mutableSetOf<(Boolean) -> Unit>()
+
+    /** Starts counting; each activity calls it from `onCreate`, before it starts. */
+    fun install(app: Application) {
+        if (installed) return
+        installed = true
+        app.registerActivityLifecycleCallbacks(this)
+    }
+
+    /** Tells [listener] now, and on every change, whether some activity is on screen. */
+    internal fun listen(listener: (Boolean) -> Unit): () -> Unit {
+        listeners += listener
+        listener(started > 0)
+        return { listeners -= listener }
+    }
+
+    override fun onActivityStarted(activity: Activity) {
+        if (++started == 1) listeners.toList().forEach { it(true) }
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        if (--started == 0) listeners.toList().forEach { it(false) }
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+    override fun onActivityResumed(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+    override fun onActivityDestroyed(activity: Activity) = Unit
+}
+
+/**
+ * Follows the app's activities ([AppActivities]): visible while any is between
+ * `onStart` and `onStop`. Locking the screen stops them, so it counts as the
  * background too.
  */
 @Composable
 actual fun AppVisibilityEffect(onVisible: (Boolean) -> Unit) {
-    val owner = LocalLifecycleOwner.current
     val callback by rememberUpdatedState(onVisible)
-    DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> callback(true)
-                Lifecycle.Event.ON_STOP -> callback(false)
-                else -> Unit
-            }
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+    DisposableEffect(Unit) {
+        val stop = AppActivities.listen { callback(it) }
+        onDispose(stop)
     }
 }
 
-/** From `ON_START` to `ON_STOP`, like [AppVisibilityEffect]: locking the screen stops the activity. */
+/** From `ON_START` to `ON_STOP` of the hosting activity: locking the screen stops it. */
 @Composable
 actual fun appOnScreen(): Boolean {
     val state by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()

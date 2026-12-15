@@ -221,6 +221,8 @@ kotlin {
             dependencies {
                 // The document picker of the SFTP uploads (ADR-0024).
                 implementation(libs.androidx.activity.compose)
+                // The SVG icons of remote apps (ADR-0035).
+                implementation(libs.androidsvg)
             }
         }
 
