@@ -69,6 +69,8 @@ type Conn struct {
 	wm uint32
 	sc uint32
 	fi uint32
+	// outs are the monitors, to tell where the pointer can reach.
+	outs *wayland.Outputs
 
 	mu      sync.Mutex
 	windows map[uint32]*window // by object id
@@ -107,6 +109,9 @@ func Dial(socket string) (*Conn, error) {
 	if err := wl.Request(c.fi, 0, "titan-ssh", "remote apps"); err != nil { // authenticate
 		return nil, err
 	}
+	if c.outs, err = wayland.WatchOutputs(wl, nil); err != nil {
+		return nil, err
+	}
 	// The windows come in the first roundtrip; their properties in the next.
 	for i := 0; i < 3; i++ {
 		if err := wl.Roundtrip(); err != nil {
@@ -119,6 +124,19 @@ func Dial(socket string) (*Conn, error) {
 
 // Close ends the connection.
 func (c *Conn) Close() error { return c.wl.Close() }
+
+// Screens are the monitors' places in the desktop, in logical pixels.
+func (c *Conn) Screens() []Rect {
+	outs, _ := c.outs.List()
+	rs := make([]Rect, 0, len(outs))
+	for _, o := range outs {
+		l := o.Logical
+		if l.Dx() > 0 && l.Dy() > 0 {
+			rs = append(rs, Rect{X: l.Min.X, Y: l.Min.Y, W: l.Dx(), H: l.Dy()})
+		}
+	}
+	return rs
+}
 
 // Done is closed when the connection ends.
 func (c *Conn) Done() <-chan struct{} { return c.wl.Done() }

@@ -57,6 +57,12 @@ data class RemoteAppWindow(
  *
  * Driven by one reader; the flows are safe to collect from anywhere.
  */
+/**
+ * The pointer's image as the destination shows it over a window: [argb]
+ * (straight alpha) of [width]×[height], pointing at ([hotX], [hotY]).
+ */
+class RemotePointer(val width: Int, val height: Int, val hotX: Int, val hotY: Int, val argb: IntArray)
+
 class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurface) {
     private val _windows = MutableStateFlow<List<RemoteAppWindow>>(emptyList())
 
@@ -72,6 +78,11 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
 
     /** The agent's last notice (`<code> <message>`), e.g. a launch that failed. */
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    private val _cursor = MutableStateFlow<RemotePointer?>(null)
+
+    /** The pointer's image over the destination's windows, null until the agent sends one. */
+    val cursor: StateFlow<RemotePointer?> = _cursor.asStateFlow()
 
     /** Pixels and pending damage of each window, by key; the reader's only. */
     private class Pixels(val width: Int, val height: Int, val surface: ScreenSurface) {
@@ -112,11 +123,22 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
     /** The agent's number for the window [key] in this connection, or null while it has none. */
     fun numberOf(key: Long): Long? = _windows.value.firstOrNull { it.key == key }?.number?.takeIf { it != 0L }
 
+    private fun cursorShape(c: AgentFrame.CursorShape) {
+        if (c.width <= 0 || c.height <= 0 || c.width > MAX_CURSOR || c.height > MAX_CURSOR) return
+        val raw = inflateExactly(c.data, c.width * c.height * 4)
+        val argb = IntArray(c.width * c.height) { i ->
+            ((raw[i * 4].toInt() and 0xFF) shl 24) or ((raw[i * 4 + 1].toInt() and 0xFF) shl 16) or
+                ((raw[i * 4 + 2].toInt() and 0xFF) shl 8) or (raw[i * 4 + 3].toInt() and 0xFF)
+        }
+        _cursor.value = RemotePointer(c.width, c.height, c.hotX.coerceIn(0, c.width - 1), c.hotY.coerceIn(0, c.height - 1), argb)
+    }
+
     /** Applies [frame]; returns the acknowledgement to send when it ended a window's frame. */
     fun apply(frame: AgentFrame): AppsFrame.Ack? {
         when (frame) {
             is AppsFrame.Catalog -> _catalog.value = parseCatalog(frame.json)
             is AppsFrame.Notice -> _notice.value = frame.text
+            is AgentFrame.CursorShape -> cursorShape(frame)
             is AppsFrame.Window -> window(frame)
             is AppsFrame.WindowGone -> {
                 val key = keyOf(frame.window) ?: return null
@@ -236,6 +258,7 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
     companion object {
         private const val OPAQUE_BLACK = 0xFF000000.toInt()
         private const val MAX_SIDE = 16384
+        private const val MAX_CURSOR = 256
 
         private val json = Json { ignoreUnknownKeys = true }
 

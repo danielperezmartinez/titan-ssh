@@ -21,9 +21,11 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -43,8 +45,14 @@ import io.github.danielperezmartinez.titanssh.terminal.RemoteAppWindow
 import io.github.danielperezmartinez.titanssh.terminal.RemoteApps
 import io.github.danielperezmartinez.titanssh.terminal.RemoteAppsHub
 import io.github.danielperezmartinez.titanssh.terminal.RemoteCatalogApp
+import io.github.danielperezmartinez.titanssh.terminal.RemotePointer
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
 import io.github.danielperezmartinez.titanssh.terminal.drawScreenSurface
+import java.awt.Cursor
+import java.awt.Point
+import java.awt.RenderingHints
+import java.awt.Toolkit
+import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.util.Base64
 import kotlin.math.roundToInt
@@ -78,17 +86,26 @@ fun RemoteAppWindows(apps: RemoteApps, live: Boolean, send: (AgentFrame) -> Unit
     val windows by apps.windows.collectAsState()
     val catalog by apps.catalog.collectAsState()
     val icons = remember(catalog) { HashMap<String, Painter?>() }
+    val remotePointer by apps.cursor.collectAsState()
+    val pointer = remember(remotePointer) { PointerIcon(awtCursor(remotePointer)) }
     for (w in windows) {
         if (w.surface == null || w.content.width <= 0 || w.content.height <= 0) continue
         key(w.key) {
             val icon = icons.getOrPut(w.appId) { iconFor(catalog, w.appId) }
-            RemoteWindow(send, apps, w.key, icon, live)
+            RemoteWindow(send, apps, w.key, icon, live, pointer)
         }
     }
 }
 
 @Composable
-private fun RemoteWindow(sendInput: (AgentFrame) -> Unit, apps: RemoteApps, key: Long, icon: Painter?, live: Boolean) {
+private fun RemoteWindow(
+    sendInput: (AgentFrame) -> Unit,
+    apps: RemoteApps,
+    key: Long,
+    icon: Painter?,
+    live: Boolean,
+    pointer: PointerIcon,
+) {
     val windows by apps.windows.collectAsState()
     val w = windows.firstOrNull { it.key == key } ?: return
     val current by rememberUpdatedState(w)
@@ -153,7 +170,7 @@ private fun RemoteWindow(sendInput: (AgentFrame) -> Unit, apps: RemoteApps, key:
 
         Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }) {
             Canvas(
-                Modifier.fillMaxSize().pointerInput(key) {
+                Modifier.fillMaxSize().pointerHoverIcon(pointer).pointerInput(key) {
                     remoteMouse(current = { current.content.x to current.content.y }) { frame -> sendWith(frame, ::send, sendInput) }
                 },
             ) {
@@ -176,7 +193,7 @@ private fun RemoteWindow(sendInput: (AgentFrame) -> Unit, apps: RemoteApps, key:
             val origin = runCatching { awt.contentPane.locationOnScreen }.getOrNull()
             if (origin != null) {
                 for (rect in w.shape) {
-                    key(rect) { PopupWindow(sendInput, apps, key, rect, origin.x, origin.y, scale, ::send) }
+                    key(rect) { PopupWindow(sendInput, apps, key, rect, origin.x, origin.y, scale, pointer, ::send) }
                 }
             }
         }
@@ -193,6 +210,7 @@ private fun PopupWindow(
     originX: Int,
     originY: Int,
     scale: Float,
+    pointer: PointerIcon,
     send: ((Long) -> AgentFrame) -> Unit,
 ) {
     val windows by apps.windows.collectAsState()
@@ -216,7 +234,7 @@ private fun PopupWindow(
         alwaysOnTop = true,
     ) {
         Canvas(
-            Modifier.fillMaxSize().pointerInput(rect) {
+            Modifier.fillMaxSize().pointerHoverIcon(pointer).pointerInput(rect) {
                 remoteMouse(current = { rect.x to rect.y }) { frame -> sendWith(frame, send, sendInput) }
             },
         ) {
@@ -308,3 +326,27 @@ private val BUTTONS = listOf(
     2 to InputKeys.BUTTON_RIGHT,
     4 to InputKeys.BUTTON_MIDDLE,
 )
+
+/**
+ * [p] as an AWT cursor, the default arrow until the destination sent one. The
+ * image keeps its pixels (the windows are drawn at scale 1 too) on a canvas of
+ * the size the system wants, and shrinks only if it does not fit.
+ */
+private fun awtCursor(p: RemotePointer?): Cursor {
+    if (p == null) return Cursor.getDefaultCursor()
+    return runCatching {
+        val toolkit = Toolkit.getDefaultToolkit()
+        val best = toolkit.getBestCursorSize(p.width, p.height)
+        if (best.width <= 0 || best.height <= 0) return Cursor.getDefaultCursor()
+        val fit = minOf(1.0, best.width / p.width.toDouble(), best.height / p.height.toDouble())
+        val source = BufferedImage(p.width, p.height, BufferedImage.TYPE_INT_ARGB)
+        source.setRGB(0, 0, p.width, p.height, p.argb, 0, p.width)
+        val image = BufferedImage(best.width, best.height, BufferedImage.TYPE_INT_ARGB)
+        val g = image.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.drawImage(source, 0, 0, (p.width * fit).roundToInt().coerceAtLeast(1), (p.height * fit).roundToInt().coerceAtLeast(1), null)
+        g.dispose()
+        val hot = Point((p.hotX * fit).toInt().coerceIn(0, best.width - 1), (p.hotY * fit).toInt().coerceIn(0, best.height - 1))
+        toolkit.createCustomCursor(image, hot, "titan-remote-pointer")
+    }.getOrElse { Cursor.getDefaultCursor() }
+}

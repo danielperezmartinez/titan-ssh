@@ -2,8 +2,10 @@ package apps
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"image"
 	"io"
 	"strings"
@@ -40,6 +42,12 @@ type Capture interface {
 	// Done is closed when the stream ends (the window closed).
 	Done() <-chan struct{}
 	Close()
+}
+
+// Cursorer is a Capture that also reports the pointer, visible only while it
+// is over the window: its image is what the client shows over the copy.
+type Cursorer interface {
+	Cursor() screen.Cursor
 }
 
 // Backend is the compositor side of a session.
@@ -168,6 +176,8 @@ type server struct {
 	writeErr  chan error
 	// The JPEG quality the client asked for (0 lossless).
 	qualityLocked int
+	// Whether the host's pointer follows a plain hover (APPS_HELLO flags).
+	hover bool
 
 	inputMu sync.Mutex
 	input   *inject.Handler
@@ -179,6 +189,11 @@ type server struct {
 	ptrValid bool
 	buttons  int
 	focus    uint32
+
+	// The pointer image the client has, as a hash.
+	cursorMu   sync.Mutex
+	cursorSum  uint64
+	cursorSent bool
 
 	hello   chan struct{}
 	helloOK bool
@@ -357,8 +372,20 @@ func (s *server) serveWindow(sv *served) {
 		client      Rect
 		emitTile    = func(f protocol.Frame) error { return s.out.emitOne(sv.num, f) }
 		nextCapture time.Time
+		cursorSeen  uint32
 	)
+	cursorer, _ := cap.(Cursorer)
 	for {
+		if cursorer != nil {
+			if c := cursorer.Cursor(); c.Visible && c.Serial != cursorSeen && len(c.Pixels) > 0 {
+				cursorSeen = c.Serial
+				if err := s.sendCursor(c); err != nil {
+					s.fail(err)
+					return
+				}
+			}
+		}
+
 		sv.mu.Lock()
 		credit := seq-sv.acked < uint32(s.opt.MaxInFlight)
 		win := sv.win
@@ -450,6 +477,31 @@ func (s *server) serveWindow(sv *served) {
 		case <-timer.C:
 		}
 	}
+}
+
+// sendCursor sends the pointer's image unless it is the one the client has:
+// every window's stream reports the same pointer as it crosses them.
+func (s *server) sendCursor(c screen.Cursor) error {
+	h := fnv.New64a()
+	var b [4]byte
+	for _, v := range []uint32{uint32(c.Width), uint32(c.Height), uint32(c.HotX), uint32(c.HotY)} {
+		binary.BigEndian.PutUint32(b[:], v)
+		h.Write(b[:])
+	}
+	for _, p := range c.Pixels {
+		binary.BigEndian.PutUint32(b[:], p)
+		h.Write(b[:])
+	}
+	sum := h.Sum64()
+	s.cursorMu.Lock()
+	if s.cursorSent && s.cursorSum == sum {
+		s.cursorMu.Unlock()
+		return nil
+	}
+	s.cursorSent, s.cursorSum = true, sum
+	s.cursorMu.Unlock()
+	debugf("apps: cursor %dx%d hot %d,%d", c.Width, c.Height, c.HotX, c.HotY)
+	return s.out.emit(screen.CursorShape(c))
 }
 
 // emitOne sends a tile of window num: the encoder's SCREEN_TILE as an
@@ -668,6 +720,7 @@ func (s *server) onHello(f protocol.Frame) {
 	}
 	s.mu.Lock()
 	s.published = published
+	s.hover = f.Flags&protocol.AppsHover != 0
 	s.qualityLocked = int(f.Quality)
 	if s.qualityLocked == protocol.QualityAuto {
 		s.qualityLocked = 75

@@ -257,6 +257,8 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 			w.frames++
 		}
 		send(protocol.Frame{Type: protocol.TypeAppsAck, Window: f.Window, Seq: f.Seq})
+	case protocol.TypeCursorShape:
+		fmt.Fprintf(os.Stderr, "cursor %dx%d hot %d,%d\n", f.Width, f.Height, f.X, f.Y)
 	case protocol.TypeAppsNotice:
 		logf("notice: %s", f.Reason)
 	}

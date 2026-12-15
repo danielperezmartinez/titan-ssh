@@ -242,7 +242,7 @@ func (s *session) serveCursor(cap Capturer, out *writer, blocked *atomic.Bool, o
 		} else if c, err := cap.Cursor(); err == nil {
 			if !sent || c.Serial != cursor.Serial {
 				if len(c.Pixels) > 0 {
-					if err := out.emit(cursorShape(c)); err != nil {
+					if err := out.emit(CursorShape(c)); err != nil {
 						return err
 					}
 				}
@@ -513,8 +513,8 @@ func (s *session) adapt(rtt time.Duration) {
 	}
 }
 
-// cursorShape encodes c's image as a CURSOR_SHAPE frame.
-func cursorShape(c Cursor) protocol.Frame {
+// CursorShape encodes c's image as a CURSOR_SHAPE frame.
+func CursorShape(c Cursor) protocol.Frame {
 	raw := make([]byte, len(c.Pixels)*4)
 	for i, p := range c.Pixels {
 		binary.BigEndian.PutUint32(raw[i*4:], p)

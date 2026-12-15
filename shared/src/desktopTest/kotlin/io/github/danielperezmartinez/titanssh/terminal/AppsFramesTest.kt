@@ -18,6 +18,7 @@ class AppsFramesTest {
     fun frames_match_the_agents_bytes() {
         val golden = listOf(
             AppsFrame.Hello(1, ScreenCodec.QUALITY_AUTO, listOf("a", "b")) to "170000000501ff610a62",
+            AppsFrame.Hello(2, ScreenCodec.QUALITY_AUTO, listOf("a", "b"), hover = true) to "170000000602ff01610a62",
             AppsFrame.Catalog() to "1800000000",
             AppsFrame.Window(7, 0, AppsCodec.WINDOW_ACTIVE, "ab", "T") to "190000000e00000007000000000100026162" + "54",
             AppsFrame.WindowGone(7) to "1a0000000400000007",

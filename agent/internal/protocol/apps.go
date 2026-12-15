@@ -15,7 +15,8 @@ import (
 // Payloads, big-endian:
 //
 //	APPS_HELLO        version u8, quality u8,        client -> agent, first frame; quality as SCREEN_HELLO;
-//	                  app ids (UTF-8, '\n' between)  only windows of these apps are served
+//	                  [flags u8 from version 2],     flags as AppsHover; only windows of these apps are
+//	                  app ids (UTF-8, '\n' between)  served
 //	APPS_CATALOG      JSON                           agent -> client: the host's apps; empty from the client
 //	                                                 asks for it
 //	APPS_WINDOW       window u32, parent u32,        a window appeared or changed; parent 0 = none
@@ -41,7 +42,14 @@ import (
 //	                                                 before an APPS_FRAME_END whenever it changes
 
 // AppsVersion is the remote apps protocol version this side speaks.
-const AppsVersion = 1
+const AppsVersion = 2
+
+// APPS_HELLO flags (version 2 on).
+const (
+	// AppsHover: the host's pointer follows a plain hover over the window
+	// with the focus, not only presses, drags and scrolls.
+	AppsHover uint8 = 1 << 0
+)
 
 // MaxAppsPayload bounds a frame's payload on a remote apps connection: the
 // catalog carries the apps' icons.
@@ -67,6 +75,9 @@ func encodeApps(f Frame) []byte {
 	}
 	switch f.Type {
 	case TypeAppsHello:
+		if f.Version >= 2 {
+			return append([]byte{f.Version, f.Quality, f.Flags}, f.Bytes...)
+		}
 		return append([]byte{f.Version, f.Quality}, f.Bytes...)
 	case TypeAppsCatalog, TypeAppsLaunch:
 		return append([]byte(nil), f.Bytes...)
@@ -131,7 +142,11 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 	switch f.Type {
 	case TypeAppsHello:
 		f.Version, f.Quality = p[0], p[1]
-		f.Bytes = append([]byte(nil), p[2:]...)
+		rest := p[2:]
+		if f.Version >= 2 && len(rest) > 0 {
+			f.Flags, rest = rest[0], rest[1:]
+		}
+		f.Bytes = append([]byte(nil), rest...)
 	case TypeAppsCatalog, TypeAppsLaunch:
 		f.Bytes = append([]byte(nil), p...)
 	case TypeAppsNotice:

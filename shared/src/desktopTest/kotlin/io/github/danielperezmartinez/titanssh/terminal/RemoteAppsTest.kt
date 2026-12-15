@@ -1,5 +1,6 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
+import java.util.zip.Deflater
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -102,5 +103,23 @@ class RemoteAppsTest {
         assertEquals("E_APP_LAUNCH no", apps.notice.value)
         apps.dismissNotice()
         assertNull(apps.notice.value)
+    }
+
+    @Test
+    fun keeps_the_pointer_image_the_agent_sends() {
+        val apps = RemoteApps(::FakeSurface)
+        assertNull(apps.cursor.value)
+        // 2×1: opaque black, half-transparent white (u32 big-endian ARGB).
+        val raw = byteArrayOf(0xFF.toByte(), 0, 0, 0, 0x80.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
+        val d = Deflater().apply { setInput(raw); finish() }
+        val buf = ByteArray(64)
+        val packed = buf.copyOf(d.deflate(buf)).also { d.end() }
+        assertNull(apps.apply(AgentFrame.CursorShape(2, 1, 1, 0, packed)))
+        val c = apps.cursor.value!!
+        assertEquals(listOf(2, 1, 1, 0), listOf(c.width, c.height, c.hotX, c.hotY))
+        assertEquals(listOf(0xFF000000.toInt(), 0x80FFFFFF.toInt()), c.argb.toList())
+        // A hot spot outside the image is brought inside.
+        apps.apply(AgentFrame.CursorShape(2, 1, 9, 9, packed))
+        assertEquals(1 to 0, apps.cursor.value!!.hotX to apps.cursor.value!!.hotY)
     }
 }

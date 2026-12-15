@@ -27,6 +27,8 @@ class AppsTransport(
     private val remote: RemoteApps,
     private val quality: Int,
     private val apps: List<String>,
+    /** Whether the host's pointer follows a plain hover over the focused window. */
+    private val hover: Boolean,
     /** Called once the agent answers, on the reader: it must not block. */
     private val onReady: () -> Unit,
 ) {
@@ -65,7 +67,7 @@ class AppsTransport(
         val decoder = AgentProtocol.FrameDecoder()
         var refusal: String? = null
         try {
-            send(AppsFrame.Hello(AppsCodec.VERSION, quality, apps))
+            send(AppsFrame.Hello(AppsCodec.VERSION, quality, apps, hover))
             send(AppsFrame.Catalog())
             ch.output.collect { chunk ->
                 for (frame in decoder.feed(chunk)) {

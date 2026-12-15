@@ -10,7 +10,10 @@ package io.github.danielperezmartinez.titanssh.terminal
  */
 object AppsCodec {
     /** The remote apps protocol version this client speaks. */
-    const val VERSION = 1
+    const val VERSION = 2
+
+    /** APPS_HELLO flag (version 2 on): the host's pointer follows a plain hover over the focused window. */
+    const val HELLO_HOVER = 1
 
     /** [AppsFrame.Window.flags]: the window has the host's focus. */
     const val WINDOW_ACTIVE = 1
@@ -33,11 +36,17 @@ object AppsCodec {
         if (p.size < need) throw AgentProtocolException("Short ${type.name} frame: ${p.size} bytes")
         val window = if (need >= 4) u32(p, 0) else 0L
         return when (type) {
-            AgentProtocol.Type.APPS_HELLO -> AppsFrame.Hello(
-                p[0].toInt() and 0xFF,
-                p[1].toInt() and 0xFF,
-                p.copyOfRange(2, p.size).decodeToString().split('\n').filter { it.isNotBlank() },
-            )
+            AgentProtocol.Type.APPS_HELLO -> {
+                val version = p[0].toInt() and 0xFF
+                val flags = if (version >= 2 && p.size > 2) p[2].toInt() and 0xFF else 0
+                val from = if (version >= 2 && p.size > 2) 3 else 2
+                AppsFrame.Hello(
+                    version,
+                    p[1].toInt() and 0xFF,
+                    p.copyOfRange(from, p.size).decodeToString().split('\n').filter { it.isNotBlank() },
+                    hover = flags and HELLO_HOVER != 0,
+                )
+            }
             AgentProtocol.Type.APPS_CATALOG -> AppsFrame.Catalog(p.copyOf())
             AgentProtocol.Type.APPS_WINDOW -> {
                 val n = u16(p, 9)
@@ -78,8 +87,14 @@ object AppsCodec {
     }
 
     internal fun payload(f: AppsFrame): ByteArray = when (f) {
-        is AppsFrame.Hello -> byteArrayOf(f.version.toByte(), f.quality.toByte()) +
-            f.apps.joinToString("\n").encodeToByteArray()
+        is AppsFrame.Hello -> {
+            val head = if (f.version >= 2) {
+                byteArrayOf(f.version.toByte(), f.quality.toByte(), (if (f.hover) HELLO_HOVER else 0).toByte())
+            } else {
+                byteArrayOf(f.version.toByte(), f.quality.toByte())
+            }
+            head + f.apps.joinToString("\n").encodeToByteArray()
+        }
         is AppsFrame.Catalog -> f.json.copyOf()
         is AppsFrame.Window -> {
             val id = f.appId.encodeToByteArray()
@@ -150,8 +165,12 @@ data class AppsRect(val x: Int, val y: Int, val width: Int, val height: Int)
 
 /** The remote apps frames (see [AppsCodec]); windows are the agent's numbers for this connection. */
 sealed interface AppsFrame : AgentFrame {
-    /** Client → agent, first frame: the protocol [version], the JPEG [quality] (as `SCREEN_HELLO`) and the published [apps]. Sent again to change them. */
-    data class Hello(val version: Int, val quality: Int, val apps: List<String>) : AppsFrame {
+    /**
+     * Client → agent, first frame: the protocol [version], the JPEG [quality] (as `SCREEN_HELLO`), the
+     * published [apps] and (version 2 on) whether the host's pointer follows a plain [hover]. Sent again
+     * to change them.
+     */
+    data class Hello(val version: Int, val quality: Int, val apps: List<String>, val hover: Boolean = false) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_HELLO
     }
 

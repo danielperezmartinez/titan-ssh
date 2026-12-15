@@ -1112,12 +1112,7 @@ class SessionTab(
         while (inputQueue.tryReceive().isSuccess) {
             continue
         }
-        val quality = when (resolved.session.apps.quality) {
-            DesktopQuality.AUTO -> ScreenCodec.QUALITY_AUTO
-            DesktopQuality.HIGH -> ScreenCodec.QUALITY_LOSSLESS
-            DesktopQuality.LOW -> ScreenCodec.QUALITY_LOW
-        }
-        val transport = AppsTransport(opened, launch, apps, quality, publishedApps) {
+        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps, resolved.session.apps.hover) {
             if (_status.value.phase != TabPhase.CONNECTED) markConnected()
             _mousepad.value = MousepadStatus(ready = true)
         }
@@ -1146,12 +1141,13 @@ class SessionTab(
      */
     fun publishApps(apps: List<String>) {
         publishedApps = apps
-        val quality = when (resolved.session.apps.quality) {
-            DesktopQuality.AUTO -> ScreenCodec.QUALITY_AUTO
-            DesktopQuality.HIGH -> ScreenCodec.QUALITY_LOSSLESS
-            DesktopQuality.LOW -> ScreenCodec.QUALITY_LOW
-        }
-        sendInput(AppsFrame.Hello(AppsCodec.VERSION, quality, apps))
+        sendInput(AppsFrame.Hello(AppsCodec.VERSION, appsQuality(), apps, resolved.session.apps.hover))
+    }
+
+    private fun appsQuality(): Int = when (resolved.session.apps.quality) {
+        DesktopQuality.AUTO -> ScreenCodec.QUALITY_AUTO
+        DesktopQuality.HIGH -> ScreenCodec.QUALITY_LOSSLESS
+        DesktopQuality.LOW -> ScreenCodec.QUALITY_LOW
     }
 
     private fun desktopFailed(issue: AgentIssue): AttemptResult {

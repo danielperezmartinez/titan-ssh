@@ -13,6 +13,7 @@ var appsGolden = []struct {
 	hex string
 }{
 	{Frame{Type: TypeAppsHello, Version: 1, Quality: QualityAuto, Bytes: []byte("a\nb")}, "170000000501ff610a62"},
+	{Frame{Type: TypeAppsHello, Version: 2, Quality: QualityAuto, Flags: AppsHover, Bytes: []byte("a\nb")}, "170000000602ff01610a62"},
 	{Frame{Type: TypeAppsCatalog}, "1800000000"},
 	{Frame{Type: TypeAppsWindow, Window: 7, Flags: WindowActive, AppID: "ab", Title: "T"},
 		"190000000e000000070000000001000261" + "6254"},

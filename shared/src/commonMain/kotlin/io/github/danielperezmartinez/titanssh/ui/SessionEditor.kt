@@ -89,6 +89,7 @@ fun SessionEditor(
     var type by remember { mutableStateOf(existing?.type ?: SessionType.TERMINAL) }
     var mousepad by remember { mutableStateOf(existing?.mousepad ?: MousepadSettings()) }
     var desktop by remember { mutableStateOf(existing?.desktop ?: DesktopSettings()) }
+    var appsHover by remember { mutableStateOf(existing?.apps?.hover ?: AppsSettings().hover) }
     var scripts by remember { mutableStateOf(existing?.scripts ?: emptyList()) }
     var tunnels by remember { mutableStateOf(existing?.tunnels ?: emptyList()) }
     var subEditor by remember { mutableStateOf<SubEditor?>(null) }
@@ -153,6 +154,7 @@ fun SessionEditor(
             type = type, onType = { type = it },
             mousepad = mousepad, onMousepad = { mousepad = it },
             desktop = desktop, onDesktop = { desktop = it },
+            appsHover = appsHover, onAppsHover = { appsHover = it },
             hostId = hostId, onHostId = { hostId = it },
             usernameOverride = usernameOverride, onUsernameOverride = { usernameOverride = it },
             portOverride = portOverride, onPortOverride = { portOverride = it },
@@ -182,6 +184,7 @@ private fun SessionForm(
     type: SessionType, onType: (SessionType) -> Unit,
     mousepad: MousepadSettings, onMousepad: (MousepadSettings) -> Unit,
     desktop: DesktopSettings, onDesktop: (DesktopSettings) -> Unit,
+    appsHover: Boolean, onAppsHover: (Boolean) -> Unit,
     hostId: String?, onHostId: (String) -> Unit,
     usernameOverride: String, onUsernameOverride: (String) -> Unit,
     portOverride: String, onPortOverride: (String) -> Unit,
@@ -226,7 +229,8 @@ private fun SessionForm(
                 mousepad = mousepad,
                 desktop = desktop,
                 // The apps are picked in the tab, against the destination's catalog.
-                apps = existing?.apps ?: AppsSettings(),
+                // The published apps are chosen in the tab; only the editor's own fields change here.
+                apps = (existing?.apps ?: AppsSettings()).copy(hover = appsHover),
             ),
         )
         onDone()
@@ -321,6 +325,12 @@ private fun SessionForm(
             if (type == SessionType.APPS) {
                 val names = existing?.apps?.apps.orEmpty().joinToString(", ") { it.name }
                 Caption(if (names.isEmpty()) "Apps publicadas: ninguna todavía." else "Apps publicadas: $names.")
+                Gap()
+                TitanCheck("Mover el ratón del destino al pasar por encima", appsHover, onCheckedChange = onAppsHover)
+                Caption(
+                    "Solo sobre la ventana activa. Así cambia la forma del cursor y responden los efectos al pasar " +
+                        "el ratón; sin esto, el ratón del destino solo se mueve al hacer clic, arrastrar o usar la rueda.",
+                )
                 SectionHeader("Organización")
                 GroupPicker(controller, GroupScope.SESSIONS, config.sessionGroups, groupId, onGroupId)
                 Gap()

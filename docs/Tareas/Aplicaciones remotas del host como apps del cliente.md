@@ -9,7 +9,7 @@ Prueba: 'Desde la canary de escritorio en Windows, una sesión «apps» contra u
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-15T19:05:00+01:00
+Última modificación: 2026-12-15T22:30:00+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -206,6 +206,33 @@ Pendiente: la prueba real desde el PC Windows con un build canary
 desde el cliente, microcortes), portapapeles de texto, publicar una app a
 mano (hoy solo del catálogo) y HiDPI.
 
+### Primera prueba del usuario, 2026-12-15
+
+Desde la canary de Windows contra este PC, el usuario lo ve funcionar con
+Konsole y Obsidian y apunta tres cosas:
+
+- **El cursor no cambiaba de forma** (texto, manita). Arreglado: el agente
+  pide a KWin el cursor como metadato del flujo de cada ventana y manda su
+  imagen con `CURSOR_SHAPE` (una vez aunque lo den varias ventanas); el
+  cliente la pone sobre sus ventanas. Para que cambie al pasar por encima,
+  y no solo al hacer clic, la sesión tiene el ajuste «Mover el ratón del
+  destino al pasar por encima» (activado por defecto; la ADR lo preveía): el
+  ratón del destino sigue al del cliente solo sobre la ventana activa.
+  `APPS_HELLO` pasa a la versión 2 con un byte de flags.
+- **Lo que queda fuera de la pantalla del host no se podía clicar**, porque
+  el ratón del host no sale de las pantallas. Arreglado: si un clic o la
+  rueda caen fuera de todas las pantallas, el agente mete antes la ventana
+  real en la pantalla que más ocupa (entera si cabe, si no lo justo para
+  ese punto). Probado con una KCalc a medio salir por la derecha: se movió
+  de x=1800 a x=1670 y la cuenta salió bien.
+- **Pendiente, para más adelante (el usuario no quiere investigarlo
+  ahora):** cada ventana lleva el marco de Windows encima aunque la app ya
+  tenga su propia barra (Obsidian). Arrastrar la barra de Obsidian cambia
+  el tamaño en el host pero no mueve la ventana en el cliente. Objetivo:
+  detectar las apps que dibujan su propia barra (sin decoración del
+  servidor) y entonces no poner el marco del cliente, y que se puedan mover
+  y redimensionar desde la barra de la app.
+
 ## Cómo probarlo
 
 **Dónde:** la canary de escritorio en Windows, desde el commit `1ad82a9` o
@@ -237,6 +264,11 @@ canary, que es el que tiene el modo `--apps`.
    también en el host.
 9. Cortar la red unos segundos: las ventanas se atenúan con «(reconectando)»
    y al volver siguen en su sitio.
+10. Pasar el ratón por una zona de texto y por un enlace de la ventana
+    activa: el cursor cambia a cursor de texto y a manita.
+11. En el host, dejar una ventana publicada medio fuera de la pantalla y
+    hacer clic en esa parte desde el cliente: la ventana entra en la
+    pantalla del host y el clic llega a su sitio.
 
 **Qué enviar si falla:** el paso que falló, una captura de las dos ventanas
 (la del cliente y la del host), la versión de la canary (Ajustes → Acerca de)

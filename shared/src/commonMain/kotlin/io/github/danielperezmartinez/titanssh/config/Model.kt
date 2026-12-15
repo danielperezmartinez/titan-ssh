@@ -349,6 +349,12 @@ data class AppsSettings(
     /** The apps whose windows the session shows; empty until the user picks some. */
     val apps: List<PublishedApp> = emptyList(),
     val quality: DesktopQuality = DesktopQuality.AUTO,
+    /**
+     * Whether the host's pointer follows the client's on a plain hover over the
+     * window with the focus (ADR-0034): hover effects and the pointer's shape
+     * then answer as it moves. Off, it moves only to press, drag and scroll.
+     */
+    val hover: Boolean = true,
 )
 
 /** How sharp a remote desktop's image is against the bandwidth it takes (ADR-0029). */

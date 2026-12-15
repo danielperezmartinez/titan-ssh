@@ -1,6 +1,10 @@
 package apps
 
-import "github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
+import (
+	"time"
+
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
+)
 
 // The host has one pointer and one keyboard focus, shared with whoever sits
 // at it (ADR-0034 §3). So input from the client never lands outside the
@@ -26,6 +30,8 @@ func (s *server) handleInput(f protocol.Frame) {
 		s.inputMu.Unlock()
 		if dragging {
 			s.movePointer(false)
+		} else {
+			s.hoverPointer()
 		}
 	case protocol.TypePointerButton:
 		if f.Pressed {
@@ -105,7 +111,98 @@ func (s *server) movePointer(activate bool) bool {
 			win = now
 		}
 	}
+	if m, ok := s.b.(Mover); ok && activate {
+		if nx, ny, move := bringInside(win.Frame, x, y, m.Screens()); move {
+			debugf("apps: moving window %d from %d,%d to %d,%d so %d,%d is on a screen", num, win.Frame.X, win.Frame.Y, nx, ny, x, y)
+			if err := m.Move(win.ID, nx, ny); err == nil {
+				win = s.waitMoved(win.ID, nx, ny, win)
+			}
+		}
+	}
 	return s.b.Input().MoveTo(win.Frame.X+x, win.Frame.Y+y) == nil
+}
+
+// hoverPointer follows the client's pointer on a plain hover, when the
+// session asked for it (APPS_HELLO flags) and only over the window with the
+// focus, active on the host: hover effects and the pointer's shape then
+// answer as the pointer moves, and a window that is not on top never gets
+// the host's pointer by passing over it.
+func (s *server) hoverPointer() {
+	s.mu.Lock()
+	hover := s.hover
+	s.mu.Unlock()
+	s.inputMu.Lock()
+	num, x, y, focus := s.ptrWin, s.ptrX, s.ptrY, s.focus
+	s.inputMu.Unlock()
+	if !hover || num != focus {
+		return
+	}
+	sv := s.window(num)
+	if sv == nil {
+		return
+	}
+	sv.mu.Lock()
+	win, client, shape := sv.win, sv.client, sv.shape
+	sv.mu.Unlock()
+	if !win.Active || (!inside(x, y, client) && !insideAny(x, y, shape)) {
+		return
+	}
+	_ = s.b.Input().MoveTo(win.Frame.X+x, win.Frame.Y+y)
+}
+
+// Mover is a Backend that knows the monitors and can move windows: the
+// host's pointer cannot leave the screens, so a point of a window outside
+// them is brought inside before the pointer goes there.
+type Mover interface {
+	Screens() []Rect
+	Move(id string, x, y int) error
+}
+
+// moveTimeout bounds the wait for a moved window to be reported in place.
+const moveTimeout = 300 * time.Millisecond
+
+// waitMoved waits until window id is reported at x, y; it returns the window
+// as last reported (old if it is gone).
+func (s *server) waitMoved(id string, x, y int, old Window) Window {
+	deadline := time.Now().Add(moveTimeout)
+	for {
+		now, ok := s.current(id)
+		if !ok {
+			return old
+		}
+		if now.Frame.X == x && now.Frame.Y == y || !time.Now().Before(deadline) {
+			return now
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// bringInside is where the window with frame f goes so that its point x, y
+// (of the frame) is on a screen: the whole window inside the screen it
+// overlaps most if it fits, else just far enough to show the point. move is
+// false when the point is on a screen already, or there are no screens.
+func bringInside(f Rect, x, y int, screens []Rect) (nx, ny int, move bool) {
+	if len(screens) == 0 || insideAny(f.X+x, f.Y+y, screens) {
+		return f.X, f.Y, false
+	}
+	best, area := screens[0], -1
+	for _, s := range screens {
+		w := min(f.X+f.W, s.X+s.W) - max(f.X, s.X)
+		h := min(f.Y+f.H, s.Y+s.H) - max(f.Y, s.Y)
+		if a := max(w, 0) * max(h, 0); a > area {
+			best, area = s, a
+		}
+	}
+	nx = clamp(f.X, best.X, max(best.X, best.X+best.W-f.W))
+	ny = clamp(f.Y, best.Y, max(best.Y, best.Y+best.H-f.H))
+	// Bigger than the screen: show at least the point.
+	if px := nx + x; px >= best.X+best.W {
+		nx -= px - (best.X + best.W - 1)
+	}
+	if py := ny + y; py >= best.Y+best.H {
+		ny -= py - (best.Y + best.H - 1)
+	}
+	return nx, ny, nx != f.X || ny != f.Y
 }
 
 // current is the backend's latest report of window id.

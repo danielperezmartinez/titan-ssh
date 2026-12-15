@@ -5,6 +5,7 @@ package apps
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/pipewire"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
 	"golang.org/x/sys/unix"
 )
@@ -123,6 +125,13 @@ type kdeCapture struct {
 	stop func()
 }
 
+// Cursor is the pointer while it is over the window: KWin only gives it then.
+func (c kdeCapture) Cursor() screen.Cursor {
+	pc := c.Stream.Cursor()
+	return screen.Cursor{X: pc.X, Y: pc.Y, Visible: pc.Visible, Serial: pc.Serial,
+		Width: pc.Width, Height: pc.Height, HotX: pc.HotX, HotY: pc.HotY, Pixels: pc.Pixels}
+}
+
 func (c kdeCapture) Close() {
 	c.Stream.Close()
 	c.stop()
@@ -131,7 +140,7 @@ func (c kdeCapture) Close() {
 func (k *KDE) Open(id string) (Capture, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), streamTimeout)
 	defer cancel()
-	node, stop, err := k.kw.StreamWindow(ctx, id, kwin.PointerHidden)
+	node, stop, err := k.kw.StreamWindow(ctx, id, kwin.PointerMetadata)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +177,28 @@ func (k *KDE) Resize(id string, w, h int) error {
 }
 
 func (k *KDE) Input() inject.Injector { return k.inj }
+
+func (k *KDE) Screens() []Rect {
+	ss := k.kw.Screens()
+	out := make([]Rect, len(ss))
+	for i, r := range ss {
+		out[i] = Rect(r)
+	}
+	return out
+}
+
+func (k *KDE) Move(id string, x, y int) error {
+	if k.bus == nil {
+		return errors.New("apps: no session bus to move windows")
+	}
+	win, ok := k.kw.Window(id)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return kwin.SetGeometry(ctx, k.bus, k.stateDir, id, kwin.Rect{X: x, Y: y, W: win.Geometry.W, H: win.Geometry.H})
+}
 
 func (k *KDE) Catalog() []App {
 	k.catalogOnce.Do(func() {

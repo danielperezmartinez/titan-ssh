@@ -11,6 +11,7 @@ import (
 
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 )
 
 // fakeCapture is a window's stream: a solid frame of its size.
@@ -19,6 +20,14 @@ type fakeCapture struct {
 	w, h int
 	px   uint32
 	done chan struct{}
+	cur  screen.Cursor
+}
+
+func (c *fakeCapture) Cursor() screen.Cursor { c.mu.Lock(); defer c.mu.Unlock(); return c.cur }
+func (c *fakeCapture) setCursor(cur screen.Cursor) {
+	c.mu.Lock()
+	c.cur = cur
+	c.mu.Unlock()
 }
 
 func (c *fakeCapture) Size() (int, int) { c.mu.Lock(); defer c.mu.Unlock(); return c.w, c.h }
@@ -338,3 +347,145 @@ func TestPopupsOutsideTheWindow(t *testing.T) {
 }
 
 var _ io.ReadWriter = (net.Conn)(nil)
+
+// none fails if a frame of type t comes within d.
+func (c *client) none(t protocol.Type, d time.Duration) {
+	c.t.Helper()
+	deadline := time.After(d)
+	for {
+		select {
+		case f, open := <-c.frames:
+			if open && f.Type == t {
+				c.t.Fatalf("unexpected frame %+v", f)
+			}
+			if !open {
+				return
+			}
+		case <-deadline:
+			return
+		}
+	}
+}
+
+func TestCursorShapeOnceAcrossWindows(t *testing.T) {
+	dolphinWin := dolphin
+	dolphinWin.AppID = "org.kde.konsole" // two windows of the published app
+	b := newFakeBackend(konsole, dolphinWin)
+	arrow := screen.Cursor{Visible: true, Serial: 1, Width: 2, Height: 1, HotX: 1, Pixels: []uint32{0xff000000, 0x80ffffff}}
+	b.caps["k1"].setCursor(arrow)
+	b.caps["d1"].setCursor(arrow)
+	c := startSession(t, b, "org.kde.konsole")
+	f := c.until(protocol.TypeCursorShape, nil)
+	if f.Width != 2 || f.Height != 1 || f.X != 1 || f.Y != 0 {
+		t.Fatalf("cursor = %+v", f)
+	}
+	c.none(protocol.TypeCursorShape, 300*time.Millisecond)
+
+	ibeam := screen.Cursor{Visible: true, Serial: 2, Width: 1, Height: 2, Pixels: []uint32{0xff000000, 0xff000000}}
+	b.caps["k1"].setCursor(ibeam)
+	f = c.until(protocol.TypeCursorShape, nil)
+	if f.Width != 1 || f.Height != 2 {
+		t.Fatalf("cursor = %+v", f)
+	}
+}
+
+func TestBringInside(t *testing.T) {
+	screens := []Rect{{0, 0, 1920, 1080}, {1920, 0, 1280, 1024}}
+	cases := []struct {
+		name   string
+		f      Rect
+		x, y   int
+		nx, ny int
+		move   bool
+	}{
+		{"on screen", Rect{100, 100, 400, 300}, 10, 10, 100, 100, false},
+		{"off the right edge", Rect{3000, 100, 400, 300}, 350, 10, 2800, 100, true},
+		{"below the bottom", Rect{100, 900, 400, 300}, 10, 250, 100, 780, true},
+		{"off the left edge", Rect{-200, 100, 400, 300}, 50, 10, 0, 100, true},
+		{"taller than the screen", Rect{100, 0, 400, 2000}, 10, 1500, 100, -421, true},
+		{"partly off, point on", Rect{1700, 500, 400, 300}, 10, 10, 1700, 500, false},
+	}
+	for _, c := range cases {
+		nx, ny, move := bringInside(c.f, c.x, c.y, screens)
+		if nx != c.nx || ny != c.ny || move != c.move {
+			t.Errorf("%s: got %d,%d %v, want %d,%d %v", c.name, nx, ny, move, c.nx, c.ny, c.move)
+		}
+	}
+	if _, _, move := bringInside(Rect{5000, 0, 10, 10}, 1, 1, nil); move {
+		t.Error("moved without screens")
+	}
+}
+
+// moverBackend is a fakeBackend with monitors that moves windows.
+type moverBackend struct {
+	*fakeBackend
+	screens []Rect
+	moves   []string
+}
+
+func (m *moverBackend) Screens() []Rect { return m.screens }
+func (m *moverBackend) Move(id string, x, y int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.moves = append(m.moves, fmt.Sprintf("%s %d %d", id, x, y))
+	for i, w := range m.windows {
+		if w.ID == id {
+			dx, dy := x-w.Frame.X, y-w.Frame.Y
+			w.Frame.X, w.Frame.Y = x, y
+			w.Client.X, w.Client.Y = w.Client.X+dx, w.Client.Y+dy
+			m.windows[i] = w
+		}
+	}
+	return nil
+}
+
+// waitInput waits until the injector's log is want.
+func waitInput(t *testing.T, inj *fakeInjector, want string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for inj.lines() != want && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := inj.lines(); got != want {
+		t.Fatalf("input = %q\nwant    %q", got, want)
+	}
+}
+
+func TestClickOffScreenMovesTheWindowIn(t *testing.T) {
+	b := &moverBackend{fakeBackend: newFakeBackend(konsole), screens: []Rect{{0, 0, 250, 1000}}}
+	c := startSession(t, b, "org.kde.konsole")
+	w := c.until(protocol.TypeAppsWindow, nil)
+	c.until(protocol.TypeAppsFrameEnd, nil)
+	// x 180 of a frame at 100 is 280: off the 250 wide screen.
+	c.send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: w.Window, X: 180, Y: 40})
+	c.send(protocol.Frame{Type: protocol.TypePointerButton, Button: protocol.ButtonLeft, Pressed: true})
+	waitInput(t, b.inj, "to 230 90; button 1 true")
+	b.mu.Lock()
+	moves := strings.Join(b.moves, "; ")
+	b.mu.Unlock()
+	if moves != "k1 50 50" {
+		t.Fatalf("moves = %q", moves)
+	}
+}
+
+func TestHoverFollowsOnlyWhenAskedAndFocused(t *testing.T) {
+	active := konsole
+	active.Active = true
+	b := newFakeBackend(active)
+	c := startSession(t, b, "org.kde.konsole")
+	w := c.until(protocol.TypeAppsWindow, nil)
+	c.until(protocol.TypeAppsFrameEnd, nil)
+	// Without the flag, a hover moves nothing even with the focus.
+	c.send(protocol.Frame{Type: protocol.TypeAppsFocus, Window: w.Window})
+	c.send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: w.Window, X: 10, Y: 40})
+	time.Sleep(100 * time.Millisecond)
+	if got := b.inj.lines(); got != "" {
+		t.Fatalf("hover without the flag: %q", got)
+	}
+	c.send(protocol.Frame{Type: protocol.TypeAppsHello, Version: protocol.AppsVersion, Flags: protocol.AppsHover, Bytes: []byte("org.kde.konsole")})
+	time.Sleep(50 * time.Millisecond)
+	c.send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: w.Window, X: 20, Y: 40})
+	// On the title bar: not followed.
+	c.send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: w.Window, X: 20, Y: 5})
+	waitInput(t, b.inj, "to 120 90")
+}
