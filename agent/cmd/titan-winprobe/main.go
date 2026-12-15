@@ -1,9 +1,10 @@
 //go:build linux
 
 // Command titan-winprobe is a development probe for the remote apps task: it
-// lists the windows KWin reports through org_kde_plasma_window_management and
-// captures one of them through zkde_screencast_unstable_v1 and PipeWire,
-// saving the frames as PNG. It is not shipped.
+// lists the windows KWin reports through org_kde_plasma_window_management,
+// captures one of them through zkde_screencast_unstable_v1 and PipeWire, and
+// can drive it with org_kde_kwin_fake_input following a small script, saving
+// frames as PNG. It is not shipped.
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,25 +28,40 @@ import (
 )
 
 type window struct {
-	obj      uint32
-	uuid     string
-	title    string
-	appID    string
-	resource string
-	pid      uint32
-	state    uint32
-	x, y     int32
-	w, h     uint32
-	parent   uint32
-	ready    bool
+	obj            uint32
+	uuid           string
+	title          string
+	appID          string
+	resource       string
+	pid            uint32
+	state          uint32
+	x, y           int32
+	w, h           uint32
+	cx, cy         int32 // client geometry (without the decoration)
+	cw, ch         uint32
+	parent         uint32
+	ready          bool
+	announcedReady bool
 }
+
+func (w *window) String() string {
+	return fmt.Sprintf("%-38s pid=%-7d app=%-28q res=%-14q state=%#07x geo=%d,%d %dx%d client=%d,%d %dx%d parent=%d %q",
+		w.uuid, w.pid, w.appID, w.resource, w.state, w.x, w.y, w.w, w.h, w.cx, w.cy, w.cw, w.ch, w.parent, w.title)
+}
+
+const (
+	stateActive     = 0x1
+	stateSkipTaskbr = 0x1000
+)
 
 func main() {
 	stream := flag.String("stream", "", "capture the first window whose app id, resource name or title contains this")
-	frames := flag.Int("frames", 3, "frames to save")
-	every := flag.Duration("every", 2*time.Second, "time between saved frames")
+	pidFlag := flag.Int("pid", 0, "capture the first window of this process")
+	frames := flag.Int("frames", 3, "frames to save when there is no script")
+	every := flag.Duration("every", 2*time.Second, "time between saved frames when there is no script")
 	out := flag.String("out", ".", "directory for the PNG files")
 	pointer := flag.String("pointer", "hidden", "pointer in the frames: hidden, embedded or metadata")
+	script := flag.String("script", "", "steps separated by ';': activate, wait:<duration>, type:<text>, key:<Return|Escape|Tab>, click:<x>,<y>[,right], snap")
 	flag.Parse()
 
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
@@ -54,13 +71,14 @@ func main() {
 
 	var mu sync.Mutex
 	windows := map[uint32]*window{}
+	initial := true
 
 	wmGlobal, ok := conn.Find("org_kde_plasma_window_management")
 	if !ok {
 		fail("no org_kde_plasma_window_management")
 	}
 	var wm uint32
-	wm, ver, err := conn.Bind(wmGlobal, 16, func(op uint16, m *wayland.Message) {
+	wm, ver, err := conn.Bind(wmGlobal, 18, func(op uint16, m *wayland.Message) {
 		if op != 4 { // window_with_uuid
 			return
 		}
@@ -79,8 +97,15 @@ func main() {
 				w.state = m.Uint()
 			case 5:
 				delete(windows, w.obj)
+				if !initial {
+					logf("window gone: %s", w)
+				}
 			case 6:
 				w.ready = true
+				if !initial && !w.announcedReady {
+					w.announcedReady = true
+					logf("window new: %s", w)
+				}
 			case 7:
 				w.parent = m.Uint()
 			case 8:
@@ -89,6 +114,8 @@ func main() {
 				w.pid = m.Uint()
 			case 16:
 				w.resource = m.String()
+			case 17:
+				w.cx, w.cy, w.cw, w.ch = m.Int(), m.Int(), m.Uint(), m.Uint()
 			}
 		}, wm, 2, wayland.New{}, uuid) // get_window_by_uuid
 		check(err)
@@ -98,34 +125,37 @@ func main() {
 		mu.Unlock()
 	})
 	check(err)
-	fmt.Fprintf(os.Stderr, "window management v%d\n", ver)
+	logf("window management v%d", ver)
 	for i := 0; i < 3; i++ {
 		check(conn.Roundtrip())
 	}
 
 	mu.Lock()
+	initial = false
 	list := make([]*window, 0, len(windows))
 	for _, w := range windows {
 		list = append(list, w)
 	}
-	mu.Unlock()
 	sort.Slice(list, func(i, j int) bool { return list[i].obj < list[j].obj })
 	var target *window
 	for _, w := range list {
-		fmt.Printf("%-38s pid=%-7d app=%-28q res=%-14q state=%#07x geo=%d,%d %dx%d parent=%d %q\n",
-			w.uuid, w.pid, w.appID, w.resource, w.state, w.x, w.y, w.w, w.h, w.parent, w.title)
-		if target == nil && *stream != "" && w.state&0x1000 == 0 &&
-			(strings.Contains(w.appID, *stream) || strings.Contains(w.resource, *stream) || strings.Contains(w.title, *stream)) {
+		fmt.Println(w)
+		if target != nil || w.state&stateSkipTaskbr != 0 {
+			continue
+		}
+		if *pidFlag != 0 && int(w.pid) == *pidFlag ||
+			*stream != "" && (strings.Contains(w.appID, *stream) || strings.Contains(w.resource, *stream) || strings.Contains(w.title, *stream)) {
 			target = w
 		}
 	}
-	if *stream == "" {
+	mu.Unlock()
+	if *stream == "" && *pidFlag == 0 {
 		return
 	}
 	if target == nil {
-		fail("no window matches " + *stream)
+		fail("no window matches")
 	}
-	fmt.Fprintf(os.Stderr, "streaming %s %q\n", target.uuid, target.title)
+	logf("streaming %s %q", target.uuid, target.title)
 
 	scGlobal, ok := conn.Find("zkde_screencast_unstable_v1")
 	if !ok {
@@ -156,7 +186,7 @@ func main() {
 	case <-conn.Done():
 		fail(fmt.Sprint("wayland: ", conn.Err()))
 	}
-	fmt.Fprintf(os.Stderr, "pipewire node %d\n", node)
+	logf("pipewire node %d", node)
 
 	ctx := context.Background()
 	sock, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(runtime, "pipewire-0"), Net: "unix"})
@@ -173,29 +203,152 @@ func main() {
 	st, err := pw.Consume(ctx, node, "titan-winprobe-window")
 	check(err)
 	check(st.WaitFrame(5 * time.Second))
-	for i := 0; i < *frames; i++ {
-		if i > 0 {
-			time.Sleep(*every)
-		}
+
+	shot := 0
+	snap := func() {
 		w, h := st.Size()
 		buf := make([]uint32, w*h)
 		if !st.Read(buf, w, h) {
-			fmt.Fprintln(os.Stderr, "size changed, retrying")
-			continue
+			logf("size changed, no frame")
+			return
 		}
 		img := image.NewRGBA(image.Rect(0, 0, w, h))
 		for p, v := range buf {
 			img.Set(p%w, p/w, color.RGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 255})
 		}
-		name := filepath.Join(*out, fmt.Sprintf("window-%d.png", i))
+		name := filepath.Join(*out, fmt.Sprintf("window-%d.png", shot))
+		shot++
 		pf, err := os.Create(name)
 		check(err)
 		check(png.Encode(pf, img))
 		pf.Close()
 		mu.Lock()
-		fmt.Fprintf(os.Stderr, "%s %dx%d (window %dx%d state=%#x)\n", name, w, h, target.w, target.h, target.state)
+		logf("%s %dx%d (%s)", name, w, h, target)
 		mu.Unlock()
 	}
+
+	if *script == "" {
+		for i := 0; i < *frames; i++ {
+			if i > 0 {
+				time.Sleep(*every)
+			}
+			snap()
+		}
+		return
+	}
+
+	fi := newFakeInput(conn)
+	for _, step := range strings.Split(*script, ";") {
+		verb, arg, _ := strings.Cut(strings.TrimSpace(step), ":")
+		logf("step %s %q", verb, arg)
+		if verb == "type" || verb == "key" {
+			// Never type into another window: the target must have the focus.
+			check(conn.Roundtrip())
+			mu.Lock()
+			active := target.state&stateActive != 0
+			mu.Unlock()
+			if !active {
+				fail("the target window lost the focus; stopping before typing")
+			}
+		}
+		switch verb {
+		case "activate":
+			check(conn.Request(target.obj, 0, uint32(stateActive), uint32(stateActive))) // set_state
+			check(conn.Roundtrip())
+		case "wait":
+			d, err := time.ParseDuration(arg)
+			check(err)
+			time.Sleep(d)
+		case "type":
+			for _, r := range arg {
+				fi.keysym(runeKeysym(r))
+			}
+		case "key":
+			ks, ok := namedKeys[arg]
+			if !ok {
+				fail("unknown key " + arg)
+			}
+			fi.keysym(ks)
+		case "click":
+			parts := strings.Split(arg, ",")
+			if len(parts) < 2 {
+				fail("click needs x,y")
+			}
+			x, err := strconv.ParseFloat(parts[0], 64)
+			check(err)
+			y, err := strconv.ParseFloat(parts[1], 64)
+			check(err)
+			button := uint32(0x110) // BTN_LEFT
+			if len(parts) > 2 && parts[2] == "right" {
+				button = 0x111 // BTN_RIGHT
+			}
+			mu.Lock()
+			gx, gy := float64(target.cx)+x, float64(target.cy)+y
+			mu.Unlock()
+			fi.click(gx, gy, button)
+		case "snap":
+			snap()
+		case "list":
+			mu.Lock()
+			for _, w := range windows {
+				logf("  %s", w)
+			}
+			mu.Unlock()
+		default:
+			fail("unknown step " + verb)
+		}
+		check(conn.Roundtrip())
+	}
+}
+
+// fakeInput drives org_kde_kwin_fake_input.
+type fakeInput struct {
+	conn *wayland.Conn
+	obj  uint32
+}
+
+func newFakeInput(conn *wayland.Conn) *fakeInput {
+	g, ok := conn.Find("org_kde_kwin_fake_input")
+	if !ok {
+		fail("no org_kde_kwin_fake_input")
+	}
+	obj, ver, err := conn.Bind(g, 6, func(uint16, *wayland.Message) {})
+	check(err)
+	check(conn.Request(obj, 0, "titan-ssh", "remote apps probe")) // authenticate
+	check(conn.Roundtrip())
+	logf("fake input v%d", ver)
+	return &fakeInput{conn: conn, obj: obj}
+}
+
+func (f *fakeInput) keysym(ks uint32) {
+	check(f.conn.Request(f.obj, 12, ks, uint32(1))) // keyboard_keysym pressed
+	check(f.conn.Request(f.obj, 12, ks, uint32(0))) // released
+	check(f.conn.Roundtrip())
+	time.Sleep(15 * time.Millisecond)
+}
+
+func (f *fakeInput) click(x, y float64, button uint32) {
+	check(f.conn.Request(f.obj, 9, wayland.Fixed(x), wayland.Fixed(y))) // pointer_motion_absolute
+	check(f.conn.Roundtrip())
+	time.Sleep(50 * time.Millisecond)
+	check(f.conn.Request(f.obj, 2, button, uint32(1))) // button pressed
+	check(f.conn.Request(f.obj, 2, button, uint32(0))) // released
+	check(f.conn.Roundtrip())
+}
+
+var namedKeys = map[string]uint32{"Return": 0xff0d, "Escape": 0xff1b, "Tab": 0xff09, "BackSpace": 0xff08}
+
+// runeKeysym is the X keysym of r: Latin-1 maps to itself, the rest to the
+// Unicode range.
+func runeKeysym(r rune) uint32 {
+	if r >= 0x20 && r <= 0x7e || r >= 0xa0 && r <= 0xff {
+		return uint32(r)
+	}
+	return 0x01000000 | uint32(r)
+}
+
+func logf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "%s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, args...)...)
 }
 
 func check(err error) {

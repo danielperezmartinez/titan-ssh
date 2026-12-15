@@ -9,7 +9,7 @@ Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-13T08:32:02+01:00
+Última modificación: 2026-12-15T16:26:44+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -80,13 +80,45 @@ lanzada por SSH sin `.desktop` ni permisos:
 - Las ventanas con decoración de KWin traen la barra de título del host; se
   recorta con `client_geometry` (v18) para usar el marco nativo del cliente.
 
-Queda por comprobar: si el stream incluye los menús emergentes o salen como
-ventanas aparte; si una ventana minimizada sigue actualizándose; la entrada
-con `org_kde_kwin_fake_input` (si exige `authenticate` o el `.desktop`) y
-cómo se reparte cuando el usuario del host usa la misma ventana; y cómo
-redimensionar la ventana del host desde el cliente (scripting de KWin por
-D-Bus si el protocolo no lo da). Estas pruebas tocan el escritorio real del
-host, así que se hacen con el usuario delante.
+### Segunda ronda, 2026-12-15, con el usuario delante
+
+Sobre una Konsole abierta solo para la prueba (con `bash --norc`) y sobre
+una ventana de Obsidian sin escribir en ella:
+
+- **Menús**: vienen dentro del stream de la ventana, en su sitio, y no
+  aparecen como ventanas en `plasma_window_management`. Si un menú se sale
+  de la ventana, KWin **agranda el fotograma** hasta cubrir ventana y menú
+  (960 → 1409 de ancho con el menú ☰ de Konsole a media pantalla), con el
+  resto en negro. Los menús de Obsidian van dentro de su ventana.
+- **Entrada**: `org_kde_kwin_fake_input` v6 funciona tras `authenticate`,
+  sin diálogo ni `.desktop`. `pointer_motion_absolute` + `button` en
+  coordenadas globales (geometría del cliente + posición en la ventana)
+  cae exactamente donde toca. `keyboard_keysym` escribe caracteres, no
+  teclas físicas: acentos, ñ, ç, € y los de AltGr (`@ # | ~ [ ] { }`) salen
+  bien sin depender de la distribución de teclado.
+- **Foco**: `set_state(active)` activa la ventana; el probe se para antes de
+  escribir si la ventana no es la activa (la salvaguarda saltó una vez,
+  cuando la ventana perdió el foco tras un clic).
+- **Tamaño**: el stream sigue solo los cambios de tamaño de la ventana. Un
+  script de KWin cargado por D-Bus (`/Scripting` `loadScript` + `run`, que
+  busca la ventana por `internalId` = UUID y cambia `frameGeometry`) la
+  movió y redimensionó a lo pedido.
+
+Consecuencias para el diseño:
+
+- El ratón del cliente mueve el **puntero real** del host (no hay un
+  segundo puntero): usarla a la vez desde los dos sitios funciona, pero el
+  cursor salta. Se puede limitar moviendo el puntero solo al hacer clic o
+  arrastrar, no en cada movimiento.
+- Un fotograma mayor que la ventana trae menús fuera de ella: hay que
+  saber dónde cae la ventana dentro del fotograma (si un menú se sale por
+  arriba o por la izquierda, el origen se desplaza) y si las zonas sin
+  nada llevan alfa 0, para mostrarlos en el cliente como una ventana
+  emergente transparente.
+
+Queda por comprobar: si una ventana minimizada sigue actualizándose, el
+alfa y el origen del fotograma ampliado (metadatos de recorte de
+PipeWire), y la entrada en una app XWayland con el puntero.
 
 ## Criterios de finalización
 
