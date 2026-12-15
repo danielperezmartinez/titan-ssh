@@ -1,14 +1,14 @@
 ---
 Nombre: 'Aplicaciones remotas en modo espejo'
 Número: 34
-Estado: 'Propuesta'
-Resumen: 'Nuevo tipo de sesión, aplicación remota (APPS), que enseña en el cliente solo las ventanas de las apps del host que el usuario publica, cada una como una ventana propia del cliente (modo seamless, como RemoteApp o Xpra), sobre la conexión SSH y el agente. Primer modo, espejo: las ventanas de la misma instancia que corre en el escritorio real del host, usable desde los dos sitios a la vez. La app hace exec de titan-agent --apps: un canal con tramas de ventanas (alta, baja, título, tamaño, baldosas por ventana con el control de flujo de ADR-0029) y la entrada dirigida a una ventana. Primer backend, KDE Plasma en Wayland: org_kde_plasma_window_management para la lista de ventanas, zkde_screencast_unstable_v1 para un stream de PipeWire por ventana (con el cliente PipeWire propio), org_kde_kwin_fake_input para la entrada por keysyms y posición absoluta, y scripting de KWin por D-Bus para mover y redimensionar. Comprobado en un spike en Plasma 6.8. Los demás hosts (wlroots, GNOME, X11, Windows) y el modo aislado (la app en un compositor sin pantalla del agente) quedan para ADR o tareas posteriores.'
+Estado: 'Aceptada'
+Resumen: 'Aceptada por el usuario el 2026-12-15. Nuevo tipo de sesión, aplicación remota (APPS), que enseña en el cliente solo las ventanas de las apps del host que el usuario publica, cada una como una ventana propia del cliente (modo seamless, como RemoteApp o Xpra), sobre la conexión SSH y el agente. Primer modo, espejo: las ventanas de la misma instancia que corre en el escritorio real del host, usable desde los dos sitios a la vez. La app hace exec de titan-agent --apps: un canal con tramas de ventanas (alta, baja, título, tamaño, baldosas por ventana con el control de flujo de ADR-0029) y la entrada dirigida a una ventana. Primer backend, KDE Plasma en Wayland: org_kde_plasma_window_management para la lista de ventanas, zkde_screencast_unstable_v1 para un stream de PipeWire por ventana (con el cliente PipeWire propio), org_kde_kwin_fake_input para la entrada por keysyms y posición absoluta, y scripting de KWin por D-Bus para mover y redimensionar. Comprobado en un spike en Plasma 6.8. Los demás hosts (wlroots, GNOME, X11, Windows) y el modo aislado (la app en un compositor sin pantalla del agente) quedan para ADR o tareas posteriores.'
 Decisión: 'Añadir el tipo de sesión APPS con apps publicadas y el modo titan-agent --apps con tramas por ventana; empezar por el modo espejo con un backend KDE Wayland sobre los protocolos privilegiados de KWin y PipeWire, sin cgo ni dependencias nuevas; primer cliente, la app de escritorio, con una ventana nativa por ventana remota.'
 Consecuencias: 'Las apps del host se usan desde el cliente como apps locales, y la misma instancia sigue usable en el host. El agente solo entrega ventanas de apps publicadas y solo manda entrada dentro de ellas. A cambio, no hay un segundo puntero (el del cliente mueve el real del host), cada compositor necesita su propio backend, y el protocolo del agente crece con tramas de ventanas que AgentProtocol.kt y el agente deben mantener en sincronía. Experimental y solo en la canary hasta que el usuario decida.'
 Reemplaza: []
 Reemplazada por: []
 Fecha de creación: 2026-12-15T16:32:35+01:00
-Última modificación: 2026-12-15T16:32:35+01:00
+Última modificación: 2026-12-15T16:35:23+01:00
 ---
 
 # ADR-0034 · Aplicaciones remotas en modo espejo
