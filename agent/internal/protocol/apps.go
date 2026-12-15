@@ -40,9 +40,13 @@ import (
 //	APPS_SHAPE        window u32, then per rect      the opaque parts of the frame outside the client
 //	                  x u16, y u16, w u16, h u16     area (popups); the rest of it is transparent. Sent
 //	                                                 before an APPS_FRAME_END whenever it changes
+//	APPS_ACTION       window u32, action u8          agent -> client (version 3): what the client's use of
+//	                                                 the app just did to the window (its own title bar
+//	                                                 dragged, its maximize button...), for the client to do
+//	                                                 to its own window; WindowAction*
 
 // AppsVersion is the remote apps protocol version this side speaks.
-const AppsVersion = 2
+const AppsVersion = 3
 
 // APPS_HELLO flags (version 2 on).
 const (
@@ -59,12 +63,24 @@ const MaxAppsPayload = 8 * 1024 * 1024
 const (
 	WindowActive uint8 = 1 << 0 // the window has the host's focus
 	WindowDialog uint8 = 1 << 1 // a transient window of its parent
+	WindowBare   uint8 = 1 << 2 // the host puts no frame on it: the app draws its own, or none
+)
+
+// APPS_ACTION actions.
+const (
+	// WindowActionMove: the press the client holds began to move the window.
+	// The agent has already let go of it on the host; the client moves its
+	// own window until the button is up.
+	WindowActionMove     uint8 = 1
+	WindowActionMinimize uint8 = 2
+	WindowActionMaximize uint8 = 3
+	WindowActionRestore  uint8 = 4 // no longer maximized
 )
 
 // Rect is a rectangle of a window's frame, in pixels.
 type Rect struct{ X, Y, W, H int }
 
-func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsShape }
+func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsAction }
 
 func encodeApps(f Frame) []byte {
 	be := binary.BigEndian
@@ -113,6 +129,8 @@ func encodeApps(f Frame) []byte {
 			}
 		}
 		return b
+	case TypeAppsAction:
+		return append(win(0), f.Action)
 	case TypeAppsPointer, TypeAppsResize:
 		b := win(4)
 		x, y := f.X, f.Y
@@ -131,7 +149,7 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 	need := map[Type]int{
 		TypeAppsHello: 2, TypeAppsWindow: 11, TypeAppsWindowGone: 4, TypeAppsSize: 16,
 		TypeAppsTile: 4 + 9, TypeAppsFrameEnd: 8, TypeAppsAck: 8, TypeAppsPointer: 8,
-		TypeAppsFocus: 4, TypeAppsClose: 4, TypeAppsResize: 8, TypeAppsShape: 4,
+		TypeAppsFocus: 4, TypeAppsClose: 4, TypeAppsResize: 8, TypeAppsShape: 4, TypeAppsAction: 5,
 	}[f.Type]
 	if len(p) < need {
 		return f, io.ErrUnexpectedEOF
@@ -175,6 +193,8 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 		f.X, f.Y = int(be.Uint16(p[4:])), int(be.Uint16(p[6:]))
 	case TypeAppsResize:
 		f.Width, f.Height = int(be.Uint16(p[4:])), int(be.Uint16(p[6:]))
+	case TypeAppsAction:
+		f.Action = p[4]
 	case TypeAppsShape:
 		for q := p[4:]; len(q) >= 8; q = q[8:] {
 			v := func(i int) int { return int(be.Uint16(q[2*i:])) }

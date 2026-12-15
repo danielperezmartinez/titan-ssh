@@ -43,21 +43,39 @@ type win struct {
 func main() {
 	publish := flag.String("apps", "", "app ids to publish, comma separated")
 	catalog := flag.Bool("catalog", false, "print the host's catalog (without icons) and exit")
-	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, resize:<app>,<w>,<h>, close:<app>")
+	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), down, up, resize:<app>,<w>,<h>, close:<app>")
 	out := flag.String("out", ".", "directory for the PNG files")
 	quality := flag.Int("quality", 0, "0 lossless, 1..100 JPEG")
+	hover := flag.Bool("hover", true, "the host's pointer follows a plain hover")
+	display := flag.String("display", "", "serve in this process the KWin at this Wayland socket (a nested one), instead of running a command")
+	runtimeDir := flag.String("runtime-dir", os.Getenv("XDG_RUNTIME_DIR"), "with -display: where its socket and pipewire-0 are")
+	bus := flag.String("bus", "", "with -display: its session bus address")
+	listen := flag.String("listen", "", "with -display: serve it to the clients that connect to this loopback address, and drive nothing")
 	flag.Parse()
-	if flag.NArg() == 0 {
-		fail("usage: titan-appsprobe [flags] -- <command that runs titan-agent --apps>")
+	cursorDir = *out
+	if *listen != "" {
+		check(listenNested(*listen, *display, *runtimeDir, *bus))
+		return
 	}
-	cmd := exec.Command(flag.Arg(0), flag.Args()[1:]...)
-	cmd.Stderr = os.Stderr
-	stdin, err := cmd.StdinPipe()
-	check(err)
-	stdout, err := cmd.StdoutPipe()
-	check(err)
-	check(cmd.Start())
-	defer func() { stdin.Close(); _ = cmd.Wait() }()
+	var stdin io.WriteCloser
+	var stdout io.Reader
+	var err error
+	if *display != "" {
+		stdin, stdout, err = serveNested(*display, *runtimeDir, *bus)
+		check(err)
+	} else {
+		if flag.NArg() == 0 {
+			fail("usage: titan-appsprobe [flags] -- <command that runs titan-agent --apps>")
+		}
+		cmd := exec.Command(flag.Arg(0), flag.Args()[1:]...)
+		cmd.Stderr = os.Stderr
+		stdin, err = cmd.StdinPipe()
+		check(err)
+		stdout, err = cmd.StdoutPipe()
+		check(err)
+		check(cmd.Start())
+		defer func() { stdin.Close(); _ = cmd.Wait() }()
+	}
 
 	var mu sync.Mutex
 	wmu := sync.Mutex{}
@@ -96,7 +114,11 @@ func main() {
 	}()
 
 	apps := strings.ReplaceAll(*publish, ",", "\n")
-	send(protocol.Frame{Type: protocol.TypeAppsHello, Version: protocol.AppsVersion, Quality: uint8(*quality), Bytes: []byte(apps)})
+	var helloFlags uint8
+	if *hover {
+		helloFlags |= protocol.AppsHover
+	}
+	send(protocol.Frame{Type: protocol.TypeAppsHello, Version: protocol.AppsVersion, Quality: uint8(*quality), Flags: helloFlags, Bytes: []byte(apps)})
 	if *catalog {
 		send(protocol.Frame{Type: protocol.TypeAppsCatalog})
 		select {
@@ -200,6 +222,10 @@ func main() {
 			send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: w.num, X: x, Y: y})
 			send(protocol.Frame{Type: protocol.TypePointerButton, Button: button, Pressed: true})
 			send(protocol.Frame{Type: protocol.TypePointerButton, Button: button, Pressed: false})
+		case "move":
+			send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: target().num, X: atoi16(args[1]), Y: atoi16(args[2])})
+		case "down", "up":
+			send(protocol.Frame{Type: protocol.TypePointerButton, Button: protocol.ButtonLeft, Pressed: verb == "down"})
 		case "resize":
 			send(protocol.Frame{Type: protocol.TypeAppsResize, Window: target().num, Width: atoi16(args[1]), Height: atoi16(args[2])})
 		case "close":
@@ -258,10 +284,46 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 		}
 		send(protocol.Frame{Type: protocol.TypeAppsAck, Window: f.Window, Seq: f.Seq})
 	case protocol.TypeCursorShape:
-		fmt.Fprintf(os.Stderr, "cursor %dx%d hot %d,%d\n", f.Width, f.Height, f.X, f.Y)
+		logf("cursor %dx%d hot %d,%d %s", f.Width, f.Height, f.X, f.Y, saveCursor(f))
+	case protocol.TypeAppsAction:
+		logf("action %d %d", f.Window, f.Action)
 	case protocol.TypeAppsNotice:
 		logf("notice: %s", f.Reason)
 	}
+}
+
+// cursorDir is where the pointer's images are saved, and cursors counts them.
+var (
+	cursorDir string
+	cursors   int
+)
+
+// saveCursor writes the image of a CURSOR_SHAPE as a PNG and returns its name.
+func saveCursor(f protocol.Frame) string {
+	zr, err := zlib.NewReader(bytes.NewReader(f.Bytes))
+	if err != nil {
+		return err.Error()
+	}
+	raw, err := io.ReadAll(zr)
+	if err != nil || len(raw) < f.Width*f.Height*4 {
+		return "(short image)"
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, f.Width, f.Height))
+	for i := 0; i < f.Width*f.Height; i++ {
+		p := raw[i*4:]
+		img.SetNRGBA(i%f.Width, i/f.Width, color.NRGBA{R: p[1], G: p[2], B: p[3], A: p[0]})
+	}
+	name := filepath.Join(cursorDir, fmt.Sprintf("cursor-%d.png", cursors))
+	cursors++
+	out, err := os.Create(name)
+	if err != nil {
+		return err.Error()
+	}
+	defer out.Close()
+	if err := png.Encode(out, img); err != nil {
+		return err.Error()
+	}
+	return name
 }
 
 func drawTile(img *image.RGBA, f protocol.Frame) error {

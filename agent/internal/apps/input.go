@@ -19,6 +19,9 @@ import (
 //     the window inside first: the host's pointer cannot go there.
 //   - A point counts only inside the window's client area or one of its
 //     popups.
+//   - A press that makes the host move the window (a drag of the app's own
+//     title bar) ends there, and the client moves its window instead
+//     (winops.go).
 //   - Keys go to the window of the last APPS_FOCUS, activated first; if it
 //     cannot take the focus they are dropped. Releases always go through,
 //     so nothing stays pressed.
@@ -29,9 +32,11 @@ func (s *server) handleInput(f protocol.Frame) {
 		s.inputMu.Lock()
 		s.ptrWin, s.ptrX, s.ptrY = f.Window, f.X, f.Y
 		s.ptrValid = true
-		dragging := s.buttons > 0
+		dragging, moving := s.buttons > 0, s.press.moving
 		s.inputMu.Unlock()
-		if dragging {
+		if moving {
+			// The client is moving its own window: this is not for the app.
+		} else if dragging {
 			s.movePointer(false)
 		} else {
 			s.hoverPointer()
@@ -44,7 +49,11 @@ func (s *server) handleInput(f protocol.Frame) {
 			s.inputMu.Lock()
 			s.buttons++
 			s.inputMu.Unlock()
+			s.pressed()
 		} else {
+			if s.released() {
+				return
+			}
 			s.movePointer(false)
 			s.inputMu.Lock()
 			s.buttons = max(0, s.buttons-1)
@@ -198,15 +207,20 @@ func bringInside(f Rect, x, y int, screens []Rect) (nx, ny int, move bool) {
 	}
 	nx = clamp(f.X, best.X, max(best.X, best.X+best.W-f.W))
 	ny = clamp(f.Y, best.Y, max(best.Y, best.Y+best.H-f.H))
-	// Bigger than the screen: show at least the point.
-	if px := nx + x; px >= best.X+best.W {
-		nx -= px - (best.X + best.W - 1)
+	// Bigger than the screen: show at least the point, off the very edge,
+	// which the compositor may keep for itself.
+	if px := nx + x; f.W > best.W && px > best.X+best.W-1-edgePad {
+		nx -= px - (best.X + best.W - 1 - edgePad)
 	}
-	if py := ny + y; py >= best.Y+best.H {
-		ny -= py - (best.Y + best.H - 1)
+	if py := ny + y; f.H > best.H && py > best.Y+best.H-1-edgePad {
+		ny -= py - (best.Y + best.H - 1 - edgePad)
 	}
 	return nx, ny, nx != f.X || ny != f.Y
 }
+
+// edgePad is how far from the edge of the screen bringInside leaves a point
+// of a window that does not fit.
+const edgePad = 8
 
 // current is the backend's latest report of window id.
 func (s *server) current(id string) (Window, bool) {

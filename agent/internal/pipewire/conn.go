@@ -50,7 +50,10 @@ type Conn struct {
 	c *net.UnixConn
 
 	wmu sync.Mutex
-	mu  sync.Mutex
+	// createMu keeps the creation of objects in the order of their ids: the
+	// server refuses an id past the next one.
+	createMu sync.Mutex
+	mu       sync.Mutex
 	// seq numbers outgoing messages; syncSeq numbers the syncs, whose done
 	// echoes it.
 	seq     uint32

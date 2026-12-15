@@ -33,6 +33,7 @@ const (
 const (
 	StateActive      = 0x1
 	StateMinimized   = 0x2
+	StateMaximized   = 0x4
 	StateSkipTaskbar = 0x1000
 )
 
@@ -49,6 +50,9 @@ type Window struct {
 	State    uint32
 	// Geometry is the window with its decoration; Client without it.
 	Geometry, Client Rect
+	// Bare tells that KWin puts no decoration on it: the app draws its own
+	// title bar, or has none. False when KWin does not say (before v18).
+	Bare bool
 	// Parent is the UUID of the window this one is a transient of, if any.
 	Parent string
 }
@@ -225,6 +229,8 @@ func (c *Conn) Windows() []Window {
 		}
 		if v.Client.W == 0 {
 			v.Client = v.Geometry
+		} else {
+			v.Bare = v.Client == v.Geometry
 		}
 		out = append(out, v)
 	}

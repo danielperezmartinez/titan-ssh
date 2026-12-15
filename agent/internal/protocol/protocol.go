@@ -78,6 +78,7 @@ const (
 	TypeAppsLaunch     Type = 35 // client -> agent
 	TypeAppsNotice     Type = 36 // agent -> client
 	TypeAppsShape      Type = 37 // agent -> client
+	TypeAppsAction     Type = 38 // agent -> client
 )
 
 // ErrUnknownType and ErrFrameTooLarge are protocol violations from a peer.

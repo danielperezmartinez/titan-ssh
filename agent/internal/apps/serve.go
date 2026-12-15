@@ -28,6 +28,10 @@ type Window struct {
 	Title    string
 	Parent   string // the ID of the window it is a transient of
 	Active   bool
+	// Bare tells that the host puts no frame on it: the app draws its own
+	// title bar, or has none.
+	Bare                 bool
+	Minimized, Maximized bool
 	// Frame is the window with its decoration; Client without it.
 	Frame, Client Rect
 }
@@ -178,6 +182,8 @@ type server struct {
 	qualityLocked int
 	// Whether the host's pointer follows a plain hover (APPS_HELLO flags).
 	hover bool
+	// The protocol version the client speaks.
+	version uint8
 
 	inputMu sync.Mutex
 	input   *inject.Handler
@@ -189,6 +195,8 @@ type server struct {
 	ptrValid bool
 	buttons  int
 	focus    uint32
+	// What the client's last press may do to its window (winops.go).
+	press press
 
 	// The pointer image the client has, as a hash.
 	cursorMu   sync.Mutex
@@ -205,6 +213,7 @@ type server struct {
 type served struct {
 	num  uint32
 	win  Window
+	bare bareness // under server.mu
 	stop chan struct{}
 	wake chan struct{}
 	done chan struct{}
@@ -272,6 +281,7 @@ func (s *server) sync() error {
 	}
 	var announce []protocol.Frame
 	var start []*served
+	var changed []change
 	// Parents first, so a dialog's parent has its number when it is announced.
 	ids := make([]string, 0, len(current))
 	for id, w := range current {
@@ -290,6 +300,7 @@ func (s *server) sync() error {
 		if !ok {
 			s.next++
 			sv = &served{num: s.next, win: w, stop: make(chan struct{}), wake: make(chan struct{}, 1), done: make(chan struct{})}
+			sv.bare.shown = w.Bare
 			s.windows[id] = sv
 			s.byNum[sv.num] = sv
 			start = append(start, sv)
@@ -300,12 +311,19 @@ func (s *server) sync() error {
 		old := sv.win
 		sv.win = w
 		sv.mu.Unlock()
-		if old.Title != w.Title || old.Active != w.Active || old.Parent != w.Parent || old.AppID != w.AppID {
+		changed = append(changed, change{sv: sv, old: old, now: w})
+		if sv.bare.update(w.Bare, time.Now()) || old.Title != w.Title || old.Active != w.Active || old.Parent != w.Parent || old.AppID != w.AppID {
 			announce = append(announce, s.windowFrame(sv))
 		}
 	}
+	version := s.version
 	s.mu.Unlock()
 
+	if version >= 3 {
+		for _, c := range changed {
+			announce = append(announce, s.windowActions(c)...)
+		}
+	}
 	for _, sv := range gone {
 		close(sv.stop)
 		<-sv.done
@@ -328,6 +346,9 @@ func (s *server) windowFrame(sv *served) protocol.Frame {
 	f := protocol.Frame{Type: protocol.TypeAppsWindow, Window: sv.num, AppID: w.AppID, Title: w.Title}
 	if w.Active {
 		f.Flags |= protocol.WindowActive
+	}
+	if sv.bare.shown {
+		f.Flags |= protocol.WindowBare
 	}
 	if p, ok := s.windows[w.Parent]; ok && w.Parent != "" {
 		f.Parent = p.num
@@ -720,6 +741,7 @@ func (s *server) onHello(f protocol.Frame) {
 	}
 	s.mu.Lock()
 	s.published = published
+	s.version = f.Version
 	s.hover = f.Flags&protocol.AppsHover != 0
 	s.qualityLocked = int(f.Quality)
 	if s.qualityLocked == protocol.QualityAuto {

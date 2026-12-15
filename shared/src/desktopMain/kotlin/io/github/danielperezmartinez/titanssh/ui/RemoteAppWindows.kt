@@ -13,7 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -21,11 +23,9 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -35,9 +35,11 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import io.github.danielperezmartinez.titanssh.terminal.AgentFrame
+import io.github.danielperezmartinez.titanssh.terminal.AppsCodec
 import io.github.danielperezmartinez.titanssh.terminal.AppsFrame
 import io.github.danielperezmartinez.titanssh.terminal.AppsRect
 import io.github.danielperezmartinez.titanssh.terminal.InputKeys
@@ -48,10 +50,12 @@ import io.github.danielperezmartinez.titanssh.terminal.RemoteCatalogApp
 import io.github.danielperezmartinez.titanssh.terminal.RemotePointer
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
 import io.github.danielperezmartinez.titanssh.terminal.drawScreenSurface
+import java.awt.Component
 import java.awt.Cursor
 import java.awt.Point
 import java.awt.RenderingHints
 import java.awt.Toolkit
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.util.Base64
@@ -64,7 +68,9 @@ import org.jetbrains.skia.Image
  * desktop app with the remote app's title and icon: it shows the remote
  * window's client area one remote pixel per screen pixel, and its mouse and
  * keyboard go to that window. The host's decoration is left out; this
- * window's own takes its place, and closing it asks the app to close. The
+ * window's own takes its place, and closing it asks the app to close. An app
+ * that draws its own title bar gets a window without a frame, and that bar
+ * moves, minimizes and maximizes it ([WindowMover]). The
  * menus that stick out of a remote window show as borderless windows beside
  * it. Call it inside the desktop app's `application`.
  */
@@ -87,16 +93,18 @@ fun RemoteAppWindows(apps: RemoteApps, live: Boolean, send: (AgentFrame) -> Unit
     val catalog by apps.catalog.collectAsState()
     val icons = remember(catalog) { HashMap<String, Painter?>() }
     val remotePointer by apps.cursor.collectAsState()
-    val pointer = remember(remotePointer) { PointerIcon(awtCursor(remotePointer)) }
+    val pointer = remember(remotePointer) { awtCursor(remotePointer) }
     for (w in windows) {
         if (w.surface == null || w.content.width <= 0 || w.content.height <= 0) continue
-        key(w.key) {
+        // AWT cannot give a frame to, or take it from, a window on screen: it opens again.
+        key(w.key, w.bare) {
             val icon = icons.getOrPut(w.appId) { iconFor(catalog, w.appId) }
             RemoteWindow(send, apps, w.key, icon, live, pointer)
         }
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun RemoteWindow(
     sendInput: (AgentFrame) -> Unit,
@@ -104,7 +112,7 @@ private fun RemoteWindow(
     key: Long,
     icon: Painter?,
     live: Boolean,
-    pointer: PointerIcon,
+    pointer: Cursor,
 ) {
     val windows by apps.windows.collectAsState()
     val w = windows.firstOrNull { it.key == key } ?: return
@@ -127,6 +135,7 @@ private fun RemoteWindow(
         state = state,
         title = title,
         icon = icon,
+        decoration = if (w.bare) WindowDecoration.Undecorated(BARE_RESIZE_BORDER) else WindowDecoration.SystemDefault,
         onPreviewKeyEvent = { event ->
             val frames = typing.frames(event) ?: return@Window false
             frames.forEach(sendInput)
@@ -134,6 +143,20 @@ private fun RemoteWindow(
         },
     ) {
         val awt = window
+        val mover = remember { WindowMover(awt, bare = w.bare) }
+        val shownPointer = remember { ShownPointer() }
+        shownPointer.Follow(pointer)
+        LaunchedEffect(Unit) {
+            apps.actions.collect { (window, action) ->
+                if (window != key) return@collect
+                when (action) {
+                    AppsCodec.ACTION_MOVE -> mover.startMove()
+                    AppsCodec.ACTION_MINIMIZE -> mover.minimize()
+                    AppsCodec.ACTION_MAXIMIZE -> mover.maximize()
+                    AppsCodec.ACTION_RESTORE -> mover.restore()
+                }
+            }
+        }
         val focused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(focused) {
             if (focused) send { AppsFrame.Focus(it) }
@@ -154,6 +177,13 @@ private fun RemoteWindow(
                 expected = target
                 return@LaunchedEffect
             }
+            if (mover.maximized) {
+                // This window fills its screen, not the host's: the remote one takes its size.
+                delay(RESIZE_SETTLE_MILLIS * 2)
+                expected = view
+                send { AppsFrame.Resize(it, view.width.coerceIn(1, 0xFFFF), view.height.coerceIn(1, 0xFFFF)) }
+                return@LaunchedEffect
+            }
             if (System.currentTimeMillis() - lastSent < RESIZE_SETTLE_MILLIS * 4) return@LaunchedEffect
             expected = target
             val extraW = state.size.width.value - view.width / scale
@@ -170,8 +200,8 @@ private fun RemoteWindow(
 
         Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }) {
             Canvas(
-                Modifier.fillMaxSize().pointerHoverIcon(pointer).pointerInput(key) {
-                    remoteMouse(current = { current.content.x to current.content.y }) { frame -> sendWith(frame, ::send, sendInput) }
+                Modifier.fillMaxSize().pointerInput(key) {
+                    remoteMouse(current = { current.content.x to current.content.y }, shownPointer, mover) { frame -> sendWith(frame, ::send, sendInput) }
                 },
             ) {
                 val s = current.surface ?: return@Canvas
@@ -210,7 +240,7 @@ private fun PopupWindow(
     originX: Int,
     originY: Int,
     scale: Float,
-    pointer: PointerIcon,
+    pointer: Cursor,
     send: ((Long) -> AgentFrame) -> Unit,
 ) {
     val windows by apps.windows.collectAsState()
@@ -233,9 +263,11 @@ private fun PopupWindow(
         focusable = false,
         alwaysOnTop = true,
     ) {
+        val shownPointer = remember { ShownPointer() }
+        shownPointer.Follow(pointer)
         Canvas(
-            Modifier.fillMaxSize().pointerHoverIcon(pointer).pointerInput(rect) {
-                remoteMouse(current = { rect.x to rect.y }) { frame -> sendWith(frame, send, sendInput) }
+            Modifier.fillMaxSize().pointerInput(rect) {
+                remoteMouse(current = { rect.x to rect.y }, shownPointer) { frame -> sendWith(frame, send, sendInput) }
             },
         ) {
             val s = current.surface ?: return@Canvas
@@ -263,10 +295,14 @@ private fun sendWith(out: MouseOut, send: ((Long) -> AgentFrame) -> Unit, sendIn
 /**
  * A mouse over a remote window's pixels drawn at ([current]) of its frame:
  * each move says where the pointer is (the agent moves the host's pointer
- * only to click, drag or scroll), and buttons and wheel go as they are.
+ * only to click, drag or scroll), and buttons and wheel go as they are. While
+ * [mover] moves the window the moves are its own, and only the release goes.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.remoteMouse(
     current: () -> Pair<Int, Int>,
+    pointer: ShownPointer,
+    mover: WindowMover? = null,
     out: (MouseOut) -> Unit,
 ) = awaitPointerEventScope {
     var buttons = 0
@@ -275,11 +311,16 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.remoteMo
     while (true) {
         val event = awaitPointerEvent()
         val change = event.changes.firstOrNull() ?: continue
-        if (event.type == PointerEventType.Exit) continue
+        if (event.type == PointerEventType.Exit) {
+            pointer.left()
+            continue
+        }
+        event.awtEventOrNull?.component?.let(pointer::over)
+        if (mover?.moving == true) mover.follow()
         val (ox, oy) = current()
         val x = ox + change.position.x.roundToInt()
         val y = oy + change.position.y.roundToInt()
-        if (x != lastX || y != lastY) {
+        if ((x != lastX || y != lastY) && mover?.moving != true) {
             out(MouseOut.At(x, y))
             lastX = x
             lastY = y
@@ -295,6 +336,9 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.remoteMo
         val now = (if (event.buttons.isPrimaryPressed) 1 else 0) or
             (if (event.buttons.isSecondaryPressed) 2 else 0) or
             (if (event.buttons.isTertiaryPressed) 4 else 0)
+        if ((now xor buttons) and 1 != 0) {
+            if (now and 1 != 0) (event.awtEventOrNull as? MouseEvent)?.let { mover?.press(it.locationOnScreen) } else mover?.release()
+        }
         for ((bit, button) in BUTTONS) {
             if ((now xor buttons) and bit != 0) out(MouseOut.Input(AgentFrame.PointerButton(button, pressed = now and bit != 0)))
         }
@@ -314,6 +358,39 @@ private fun iconFor(catalog: List<RemoteCatalogApp>?, appId: String): Painter? {
         }
     }.getOrNull()
 }
+
+/**
+ * The remote pointer's shape over one of these windows, put on its AWT
+ * component directly: `pointerHoverIcon` takes any two custom cursors for the
+ * same one and would keep the first.
+ */
+private class ShownPointer {
+    private var cursor: Cursor = Cursor.getDefaultCursor()
+    private var component: Component? = null
+
+    /** Shows [pointer] from now on, at once if the mouse is over the window. */
+    @Composable
+    fun Follow(pointer: Cursor) {
+        LaunchedEffect(pointer) {
+            cursor = pointer
+            component?.cursor = pointer
+        }
+    }
+
+    /** The mouse is over [on]: Compose sets its own cursor there when it comes from a resize border. */
+    fun over(on: Component) {
+        component = on
+        if (on.cursor !== cursor) on.cursor = cursor
+    }
+
+    /** The mouse left for a border or another window. */
+    fun left() {
+        component = null
+    }
+}
+
+/** The border of a window without a frame that resizes it. */
+private val BARE_RESIZE_BORDER = 5.dp
 
 /** A wheel notch in the protocol's units. */
 private const val WHEEL_NOTCH = 120f

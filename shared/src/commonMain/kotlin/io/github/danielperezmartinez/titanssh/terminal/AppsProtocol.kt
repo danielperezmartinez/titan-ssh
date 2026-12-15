@@ -10,7 +10,7 @@ package io.github.danielperezmartinez.titanssh.terminal
  */
 object AppsCodec {
     /** The remote apps protocol version this client speaks. */
-    const val VERSION = 2
+    const val VERSION = 3
 
     /** APPS_HELLO flag (version 2 on): the host's pointer follows a plain hover over the focused window. */
     const val HELLO_HOVER = 1
@@ -21,6 +21,21 @@ object AppsCodec {
     /** [AppsFrame.Window.flags]: a transient window of its parent (a dialog). */
     const val WINDOW_DIALOG = 2
 
+    /** [AppsFrame.Window.flags]: the host puts no frame on it, the app draws its own title bar (or has none). */
+    const val WINDOW_BARE = 4
+
+    /**
+     * [AppsFrame.Action.action]: the held press began to move the window. The
+     * agent already let go of it; the client moves its own window until the
+     * button is up.
+     */
+    const val ACTION_MOVE = 1
+    const val ACTION_MINIMIZE = 2
+    const val ACTION_MAXIMIZE = 3
+
+    /** No longer maximized. */
+    const val ACTION_RESTORE = 4
+
     internal fun decode(type: AgentProtocol.Type, p: ByteArray): AgentFrame {
         val need = when (type) {
             AgentProtocol.Type.APPS_HELLO -> 2
@@ -29,6 +44,7 @@ object AppsCodec {
             AgentProtocol.Type.APPS_TILE -> 4 + 9
             AgentProtocol.Type.APPS_FRAME_END, AgentProtocol.Type.APPS_ACK,
             AgentProtocol.Type.APPS_POINTER, AgentProtocol.Type.APPS_RESIZE -> 8
+            AgentProtocol.Type.APPS_ACTION -> 5
             AgentProtocol.Type.APPS_WINDOW_GONE, AgentProtocol.Type.APPS_FOCUS,
             AgentProtocol.Type.APPS_CLOSE, AgentProtocol.Type.APPS_SHAPE -> 4
             else -> 0
@@ -82,6 +98,7 @@ object AppsCodec {
                     AppsRect(u16(p, at), u16(p, at + 2), u16(p, at + 4), u16(p, at + 6))
                 },
             )
+            AgentProtocol.Type.APPS_ACTION -> AppsFrame.Action(window, p[4].toInt() and 0xFF)
             else -> throw AgentProtocolException("Not a remote apps frame: ${type.name}")
         }
     }
@@ -127,6 +144,7 @@ object AppsCodec {
         is AppsFrame.Resize -> ByteArray(8).also {
             putU32(it, 0, f.window); putU16(it, 4, f.width); putU16(it, 6, f.height)
         }
+        is AppsFrame.Action -> window(f.window) + f.action.toByte()
         is AppsFrame.Launch -> f.appId.encodeToByteArray()
         is AppsFrame.Notice -> f.text.encodeToByteArray()
         is AppsFrame.Shape -> ByteArray(4 + 8 * f.rects.size).also {
@@ -256,5 +274,14 @@ sealed interface AppsFrame : AgentFrame {
     /** Agent → client: the opaque parts of [window]'s frame outside its client area (popups); sent when they change. */
     data class Shape(val window: Long, val rects: List<AppsRect>) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_SHAPE
+    }
+
+    /**
+     * Agent → client (version 3 on): what the client's use of the app just did to [window] on the host
+     * (its own title bar dragged, its maximize button…), one of `AppsCodec.ACTION_*`, for the client to do
+     * to its own window.
+     */
+    data class Action(val window: Long, val action: Int) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_ACTION
     }
 }

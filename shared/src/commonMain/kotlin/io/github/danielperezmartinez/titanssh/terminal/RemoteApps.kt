@@ -1,7 +1,10 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
@@ -35,6 +38,8 @@ data class RemoteAppWindow(
     val parentKey: Long? = null,
     val active: Boolean = false,
     val dialog: Boolean = false,
+    /** The app draws its own title bar (or has none): this window goes without one too. */
+    val bare: Boolean = false,
     /** The size of the frames the agent sends, decoration and popups included. */
     val frameWidth: Int = 0,
     val frameHeight: Int = 0,
@@ -50,6 +55,15 @@ data class RemoteAppWindow(
 )
 
 /**
+ * The pointer's image as the destination shows it over a window: [argb]
+ * (straight alpha) of [width]×[height], pointing at ([hotX], [hotY]).
+ */
+class RemotePointer(val width: Int, val height: Int, val hotX: Int, val hotY: Int, val argb: IntArray)
+
+/** [action] (`AppsCodec.ACTION_*`) happened to the window [key]. */
+data class RemoteWindowAction(val key: Long, val action: Int)
+
+/**
  * The client's copy of a remote apps session's windows (ADR-0034). [apply]
  * takes the agent's frames as they arrive; like [RemoteScreen], a window's
  * tiles reach its [ScreenSurface] only at its frame's end, so a window never
@@ -57,12 +71,6 @@ data class RemoteAppWindow(
  *
  * Driven by one reader; the flows are safe to collect from anywhere.
  */
-/**
- * The pointer's image as the destination shows it over a window: [argb]
- * (straight alpha) of [width]×[height], pointing at ([hotX], [hotY]).
- */
-class RemotePointer(val width: Int, val height: Int, val hotX: Int, val hotY: Int, val argb: IntArray)
-
 class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurface) {
     private val _windows = MutableStateFlow<List<RemoteAppWindow>>(emptyList())
 
@@ -83,6 +91,11 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
 
     /** The pointer's image over the destination's windows, null until the agent sends one. */
     val cursor: StateFlow<RemotePointer?> = _cursor.asStateFlow()
+
+    private val _actions = MutableSharedFlow<RemoteWindowAction>(extraBufferCapacity = 64)
+
+    /** What the use of an app did to its window on the host, for the client's window to do too. */
+    val actions: SharedFlow<RemoteWindowAction> = _actions.asSharedFlow()
 
     /** Pixels and pending damage of each window, by key; the reader's only. */
     private class Pixels(val width: Int, val height: Int, val surface: ScreenSurface) {
@@ -145,6 +158,7 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
                 pixels.remove(key)
                 _windows.update { list -> list.filterNot { it.key == key } }
             }
+            is AppsFrame.Action -> keyOf(frame.window)?.let { _actions.tryEmit(RemoteWindowAction(it, frame.action)) }
             is AppsFrame.Size -> size(frame)
             is AppsFrame.Shape -> {
                 val key = keyOf(frame.window) ?: return null
@@ -181,10 +195,11 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
         val parentKey = if (f.parent == 0L) null else keyOf(f.parent)
         val active = f.flags and AppsCodec.WINDOW_ACTIVE != 0
         val dialog = f.flags and AppsCodec.WINDOW_DIALOG != 0
+        val bare = f.flags and AppsCodec.WINDOW_BARE != 0
         val known = list.firstOrNull { it.number == f.window && !it.stale }
         if (known != null) {
             _windows.value = list.map {
-                if (it.key == known.key) it.copy(title = f.title, appId = f.appId, parentKey = parentKey, active = active, dialog = dialog)
+                if (it.key == known.key) it.copy(title = f.title, appId = f.appId, parentKey = parentKey, active = active, dialog = dialog, bare = bare)
                 else it
             }
             return
@@ -195,7 +210,7 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
         if (stale != null) {
             _windows.value = list.map {
                 if (it.key == stale.key) {
-                    it.copy(number = f.window, stale = false, title = f.title, parentKey = parentKey, active = active, dialog = dialog)
+                    it.copy(number = f.window, stale = false, title = f.title, parentKey = parentKey, active = active, dialog = dialog, bare = bare)
                 } else {
                     it
                 }
@@ -210,6 +225,7 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
             parentKey = parentKey,
             active = active,
             dialog = dialog,
+            bare = bare,
         )
     }
 

@@ -5,6 +5,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 /**
  * The client's copy of a remote apps session (ADR-0034): windows come and go
@@ -121,5 +125,19 @@ class RemoteAppsTest {
         // A hot spot outside the image is brought inside.
         apps.apply(AgentFrame.CursorShape(2, 1, 9, 9, packed))
         assertEquals(1 to 0, apps.cursor.value!!.hotX to apps.cursor.value!!.hotY)
+    }
+
+    @Test
+    fun a_window_without_a_host_frame_is_bare_and_its_actions_go_out_by_key() = runBlocking {
+        val apps = RemoteApps(::FakeSurface)
+        apps.apply(AppsFrame.Window(3, 0, AppsCodec.WINDOW_BARE, "obsidian", "vault"))
+        val w = apps.windows.value.single()
+        assertTrue(w.bare)
+        val seen = async(start = CoroutineStart.UNDISPATCHED) { apps.actions.first() }
+        apps.apply(AppsFrame.Action(99, AppsCodec.ACTION_MOVE)) // no such window
+        apps.apply(AppsFrame.Action(3, AppsCodec.ACTION_MAXIMIZE))
+        assertEquals(RemoteWindowAction(w.key, AppsCodec.ACTION_MAXIMIZE), seen.await())
+        apps.apply(AppsFrame.Window(3, 0, 0, "obsidian", "vault"))
+        assertTrue(!apps.windows.value.single().bare)
     }
 }

@@ -35,6 +35,7 @@ class AppsFramesTest {
             AppsFrame.Notice("E x") to "2400000003452078",
             AppsFrame.Shape(8, listOf(AppsRect(960, 68, 449, 463))) to "250000000c00000008" + "03c0004401c101cf",
             AppsFrame.Shape(8, emptyList()) to "250000000400000008",
+            AppsFrame.Action(9, AppsCodec.ACTION_MAXIMIZE) to "26000000050000000903",
         )
         for ((frame, wire) in golden) {
             assertEquals(wire, hex(AgentProtocol.encode(frame)), "encode $frame")
@@ -50,7 +51,7 @@ class AppsFramesTest {
 
     @Test
     fun short_frames_are_rejected() {
-        for (code in listOf(23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 37)) {
+        for (code in listOf(23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 37, 38)) {
             assertFailsWith<AgentProtocolException>("type $code") {
                 AgentProtocol.FrameDecoder().feed(byteArrayOf(code.toByte(), 0, 0, 0, 1, 0))
             }

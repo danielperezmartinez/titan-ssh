@@ -32,6 +32,7 @@ var appsGolden = []struct {
 	{Frame{Type: TypeAppsNotice, Reason: "E x"}, "2400000003452078"},
 	{Frame{Type: TypeAppsShape, Window: 8, Rects: []Rect{{960, 68, 449, 463}}}, "250000000c00000008" + "03c0004401c101cf"},
 	{Frame{Type: TypeAppsShape, Window: 8}, "250000000400000008"},
+	{Frame{Type: TypeAppsAction, Window: 9, Action: WindowActionMaximize}, "26000000050000000903"},
 }
 
 func TestAppsFramesGolden(t *testing.T) {
@@ -56,7 +57,7 @@ func TestAppsFramesGolden(t *testing.T) {
 
 func TestAppsFramesTooShort(t *testing.T) {
 	for _, typ := range []Type{TypeAppsHello, TypeAppsWindow, TypeAppsWindowGone, TypeAppsSize, TypeAppsTile,
-		TypeAppsFrameEnd, TypeAppsAck, TypeAppsPointer, TypeAppsFocus, TypeAppsClose, TypeAppsResize} {
+		TypeAppsFrameEnd, TypeAppsAck, TypeAppsPointer, TypeAppsFocus, TypeAppsClose, TypeAppsResize, TypeAppsAction} {
 		if _, err := (&Decoder{}).Feed([]byte{byte(typ), 0, 0, 0, 1, 0}); err == nil {
 			t.Errorf("type %d accepted a 1-byte payload", typ)
 		}

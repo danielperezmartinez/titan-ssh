@@ -402,7 +402,7 @@ func TestBringInside(t *testing.T) {
 		{"off the right edge", Rect{3000, 100, 400, 300}, 350, 10, 2800, 100, true},
 		{"below the bottom", Rect{100, 900, 400, 300}, 10, 250, 100, 780, true},
 		{"off the left edge", Rect{-200, 100, 400, 300}, 50, 10, 0, 100, true},
-		{"taller than the screen", Rect{100, 0, 400, 2000}, 10, 1500, 100, -421, true},
+		{"taller than the screen", Rect{100, 0, 400, 2000}, 10, 1500, 100, -429, true},
 		{"partly off, point on", Rect{1700, 500, 400, 300}, 10, 10, 1700, 500, false},
 	}
 	for _, c := range cases {

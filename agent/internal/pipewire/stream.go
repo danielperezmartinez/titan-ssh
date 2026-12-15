@@ -213,6 +213,39 @@ type bufData struct {
 // Consume connects a new stream to the node target (the node id from the
 // portal) on c. name is the stream's node name.
 func (c *Conn) Consume(ctx context.Context, target uint32, name string) (*Stream, error) {
+	s, err := c.createStream(target, name)
+	if err != nil {
+		return nil, err
+	}
+	// The node: one input port, nothing else. Only the flags change: a
+	// props change with no props crashes PipeWire 1.4 (a NULL dict).
+	if err := c.send(s.id, nodeUpdate, pStruct(
+		pInt(updateParams|updateInfo), pInt(0),
+		pStruct(pInt(1), pInt(0), pLong(nodeChangeFlags), pLong(0), pInt(0), pInt(0)),
+	), nil); err != nil {
+		return nil, err
+	}
+	if err := s.portUpdate(nil); err != nil {
+		return nil, err
+	}
+	if err := c.send(s.id, nodeSetActive, pStruct(pBool(true)), nil); err != nil {
+		return nil, err
+	}
+	if err := c.Sync(ctx); err != nil {
+		return nil, err
+	}
+	select {
+	case <-s.done:
+		return nil, s.err
+	default:
+	}
+	return s, nil
+}
+
+// createStream asks the server for the stream's client-node.
+func (c *Conn) createStream(target uint32, name string) (*Stream, error) {
+	c.createMu.Lock()
+	defer c.createMu.Unlock()
 	s := &Stream{
 		conn: c, id: c.newID(), target: target, readfd: -1, writefd: -1,
 		mixes: map[uint32]*mix{}, peers: map[uint32]*peer{},
@@ -246,28 +279,6 @@ func (c *Conn) Consume(ctx context.Context, target uint32, name string) (*Stream
 		pDict(props), pInt(int32(s.id)),
 	), nil); err != nil {
 		return nil, err
-	}
-	// The node: one input port, nothing else. Only the flags change: a
-	// props change with no props crashes PipeWire 1.4 (a NULL dict).
-	if err := c.send(s.id, nodeUpdate, pStruct(
-		pInt(updateParams|updateInfo), pInt(0),
-		pStruct(pInt(1), pInt(0), pLong(nodeChangeFlags), pLong(0), pInt(0), pInt(0)),
-	), nil); err != nil {
-		return nil, err
-	}
-	if err := s.portUpdate(nil); err != nil {
-		return nil, err
-	}
-	if err := c.send(s.id, nodeSetActive, pStruct(pBool(true)), nil); err != nil {
-		return nil, err
-	}
-	if err := c.Sync(ctx); err != nil {
-		return nil, err
-	}
-	select {
-	case <-s.done:
-		return nil, s.err
-	default:
 	}
 	return s, nil
 }

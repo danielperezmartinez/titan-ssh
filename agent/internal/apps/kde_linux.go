@@ -109,8 +109,9 @@ func (k *KDE) Windows() []Window {
 	for _, w := range ws {
 		out = append(out, Window{
 			ID: w.UUID, AppID: w.AppID, Resource: w.Resource, Title: w.Title, Parent: w.Parent,
-			Active: w.Active(),
-			Frame:  Rect(w.Geometry), Client: Rect(w.Client),
+			Active: w.Active(), Bare: w.Bare,
+			Minimized: w.State&kwin.StateMinimized != 0, Maximized: w.State&kwin.StateMaximized != 0,
+			Frame: Rect(w.Geometry), Client: Rect(w.Client),
 		})
 	}
 	return out

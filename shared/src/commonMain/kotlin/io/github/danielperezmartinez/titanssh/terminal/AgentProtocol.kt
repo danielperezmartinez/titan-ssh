@@ -86,6 +86,7 @@ object AgentProtocol {
         APPS_LAUNCH(35),
         APPS_NOTICE(36),
         APPS_SHAPE(37),
+        APPS_ACTION(38),
         ;
 
         companion object {
@@ -195,6 +196,7 @@ object AgentProtocol {
         Type.APPS_HELLO, Type.APPS_CATALOG, Type.APPS_WINDOW, Type.APPS_WINDOW_GONE, Type.APPS_SIZE,
         Type.APPS_TILE, Type.APPS_FRAME_END, Type.APPS_ACK, Type.APPS_POINTER, Type.APPS_FOCUS,
         Type.APPS_CLOSE, Type.APPS_RESIZE, Type.APPS_LAUNCH, Type.APPS_NOTICE, Type.APPS_SHAPE,
+        Type.APPS_ACTION,
         -> AppsCodec.decode(type, payload)
     }
 
