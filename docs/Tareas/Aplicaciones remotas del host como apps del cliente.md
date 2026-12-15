@@ -1,15 +1,17 @@
 ---
 Nombre: 'Aplicaciones remotas del host como apps del cliente'
-Estado: 'Por probar'
+Estado: 'Pendiente'
 Estado desde: 2026-12-15
 Resumen: 'Nuevo tipo de sesión «aplicación remota» (modo seamless o rootless, como RemoteApp o Xpra): en lugar del escritorio entero, el cliente enseña solo las ventanas de las apps del host que el usuario elige, cada una como una ventana normal del cliente con su título, su icono y su entrada en la barra de tareas, aunque el programa corre en el host. Primer modo, «espejo»: la misma instancia que está abierta en el escritorio del host, usable desde los dos sitios a la vez. Se empieza con host KDE Plasma en Wayland y cliente de escritorio en Windows.'
 Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y las apps de prueba son solo eso; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial. Diseño en [[ADR-0034 Aplicaciones remotas en modo espejo]], aceptada el 2026-12-15.'
-Bloqueada: []
-Prueba: 'Desde la canary de escritorio en Windows, una sesión «apps» contra un host KDE Plasma Wayland enseña Konsole y Obsidian del host como ventanas propias, usables con teclado, ratón y rueda, y redimensionables desde el cliente.'
+Bloqueada:
+  - '[[Forma del cursor en las aplicaciones remotas]]'
+  - '[[Ventanas de apps remotas sin el marco del cliente]]'
+Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-15T22:30:00+01:00
+Última modificación: 2026-12-15T23:05:20+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -291,7 +293,26 @@ y el texto del error de la pestaña si lo hay.
 
 ## Verificación
 
-<Se rellena al completar.>
+Prueba del usuario desde la canary de Windows contra este PC (KDE Plasma
+Wayland), 2026-12-15:
+
+- canary.54: Konsole y Obsidian se ven y se usan como ventanas propias del
+  cliente («es maravilloso el resultado»). Encontró los fallos del cursor y
+  del clic fuera de pantalla, y la petición del marco del cliente (ver
+  «Primera prueba del usuario»).
+- canary.55: **el clic en la parte de una ventana que queda fuera de la
+  pantalla del host funciona**. **El cursor sigue sin cambiar de forma.**
+
+Lo que queda sigue en dos subtareas, para una sesión nueva:
+
+- [[Forma del cursor en las aplicaciones remotas]]: averiguar por qué el
+  cursor no cambia (lo hecho, lo comprobado y las hipótesis están allí).
+- [[Ventanas de apps remotas sin el marco del cliente]]: quitar el marco del
+  cliente en las apps con barra propia, como Obsidian.
+
+Esta tarea vuelve a `Pendiente` hasta que se cierren; los demás pasos de
+«Cómo probarlo» (acentos y AltGr, rueda, redimensionar desde Windows, menús,
+microcortes) quedan por confirmar en esa misma prueba.
 
 ## Resultado
 
