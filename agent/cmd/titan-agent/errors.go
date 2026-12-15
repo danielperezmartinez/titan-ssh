@@ -33,6 +33,10 @@ const (
 	codeDesktopInactive = "E_DESKTOP_INACTIVE" // the user's session exists but is not on screen
 	codeScreenConsent   = "E_SCREEN_CONSENT"   // the portal's dialog was refused or not answered
 	codeScreenCapture   = "E_SCREEN_CAPTURE"   // the way exists but failed (portal, PipeWire, Desktop Duplication)
+
+	// Remote apps (--apps, ADR-0034): no backend for this desktop yet, or an
+	// agent built without the mode (only the canary has it).
+	codeAppsUnsupported = "E_APPS_UNSUPPORTED"
 )
 
 // agentError is a failure tagged with its error-contract code. main prints it

@@ -1,0 +1,212 @@
+//go:build linux
+
+package apps
+
+import (
+	"bufio"
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/dbus"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/graphical"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/pipewire"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
+	"golang.org/x/sys/unix"
+)
+
+// KDE is the Backend for KDE Plasma on Wayland (ADR-0034 §3).
+type KDE struct {
+	sess     graphical.Session
+	stateDir string
+	kw       *kwin.Conn
+	pw       *pipewire.Conn
+	bus      *dbus.Conn
+	inj      *inject.Portal
+	done     chan struct{}
+
+	catalogOnce sync.Once
+	catalog     []App
+}
+
+// streamTimeout bounds the wait for a window's stream and its first frame.
+const streamTimeout = 5 * time.Second
+
+// NewKDE connects to the session's KWin, PipeWire and session bus.
+// kwin.ErrUnsupported means the compositor is not a KWin with the window
+// protocols.
+func NewKDE(s graphical.Session, stateDir, name string) (*KDE, error) {
+	kw, err := kwin.Dial(wayland.SocketPath(s.RuntimeDir, s.WaylandDisplay))
+	if err != nil {
+		return nil, err
+	}
+	k := &KDE{sess: s, stateDir: stateDir, kw: kw, done: make(chan struct{})}
+	ok := false
+	defer func() {
+		if !ok {
+			k.Close()
+		}
+	}()
+	sock, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(s.RuntimeDir, "pipewire-0"), Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	f, err := sock.File()
+	sock.Close()
+	if err != nil {
+		return nil, err
+	}
+	// NewConn owns the descriptor from here; f must not close it.
+	fd, err := dupFd(f)
+	if err != nil {
+		return nil, err
+	}
+	if k.pw, err = pipewire.NewConn(context.Background(), fd, name); err != nil {
+		return nil, err
+	}
+	if s.DBusAddress != "" {
+		// Without the session bus only resizing is lost.
+		k.bus, _ = dbus.Dial(s.DBusAddress)
+	}
+	in := kw.Input()
+	k.inj = inject.NewPortal(in, func(x, y int) (uint32, float64, float64, bool) {
+		return 0, float64(x), float64(y), true
+	}, 1)
+	k.inj.SmoothScroll = in.SmoothScroll
+	go func() {
+		select {
+		case <-kw.Done():
+		case <-k.pw.Done():
+		}
+		close(k.done)
+	}()
+	ok = true
+	return k, nil
+}
+
+// Close ends the connections.
+func (k *KDE) Close() {
+	if k.pw != nil {
+		k.pw.Close()
+	}
+	if k.bus != nil {
+		k.bus.Close()
+	}
+	k.kw.Close()
+}
+
+func (k *KDE) Windows() []Window {
+	ws := k.kw.Windows()
+	out := make([]Window, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, Window{
+			ID: w.UUID, AppID: w.AppID, Resource: w.Resource, Title: w.Title, Parent: w.Parent,
+			Active: w.Active(),
+			Frame:  Rect(w.Geometry), Client: Rect(w.Client),
+		})
+	}
+	return out
+}
+
+func (k *KDE) Changed() <-chan struct{} { return k.kw.Changed() }
+func (k *KDE) Done() <-chan struct{}    { return k.done }
+
+// kdeCapture is a window's PipeWire stream and the KWin stream behind it.
+type kdeCapture struct {
+	*pipewire.Stream
+	stop func()
+}
+
+func (c kdeCapture) Close() {
+	c.Stream.Close()
+	c.stop()
+}
+
+func (k *KDE) Open(id string) (Capture, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), streamTimeout)
+	defer cancel()
+	node, stop, err := k.kw.StreamWindow(ctx, id, kwin.PointerHidden)
+	if err != nil {
+		return nil, err
+	}
+	st, err := k.pw.Consume(ctx, node, "titan-apps-"+id)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	if err := st.WaitFrame(streamTimeout); err != nil {
+		st.Close()
+		stop()
+		return nil, err
+	}
+	return kdeCapture{Stream: st, stop: stop}, nil
+}
+
+// activateTimeout bounds the wait for a window to take the focus.
+const activateTimeout = 300 * time.Millisecond
+
+func (k *KDE) Activate(id string) error    { return k.kw.Activate(id, activateTimeout) }
+func (k *KDE) CloseWindow(id string) error { return k.kw.CloseWindow(id) }
+
+func (k *KDE) Resize(id string, w, h int) error {
+	if k.bus == nil {
+		return nil
+	}
+	win, ok := k.kw.Window(id)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return kwin.SetGeometry(ctx, k.bus, k.stateDir, id, kwin.FrameFor(win, w, h))
+}
+
+func (k *KDE) Input() inject.Injector { return k.inj }
+
+func (k *KDE) Catalog() []App {
+	k.catalogOnce.Do(func() {
+		home, _ := os.UserHomeDir()
+		dirs := DataDirs(home)
+		k.catalog = Catalog(dirs)
+		LoadIcons(k.catalog, dirs, kdeIconTheme(home))
+	})
+	return k.catalog
+}
+
+func (k *KDE) Launch(app App) error { return Launch(app, k.sess) }
+
+// kdeIconTheme is the icon theme in the user's kdeglobals ([Icons] Theme),
+// breeze by default.
+func kdeIconTheme(home string) string {
+	f, err := os.Open(filepath.Join(home, ".config", "kdeglobals"))
+	if err != nil {
+		return "breeze"
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	inIcons := false
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "[") {
+			inIcons = line == "[Icons]"
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); inIcons && ok && strings.TrimSpace(k) == "Theme" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return "breeze"
+}
+
+// dupFd returns a copy of f's descriptor that the caller owns, and closes f
+// (whose finalizer would otherwise close the descriptor under the caller).
+func dupFd(f *os.File) (int, error) {
+	defer f.Close()
+	return unix.Dup(int(f.Fd()))
+}

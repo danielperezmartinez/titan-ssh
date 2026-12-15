@@ -1029,7 +1029,14 @@ func (s *Stream) WaitFrame(timeout time.Duration) error {
 
 // Read converts the last frame into dst (w×h, 0x00RRGGBB): false when the
 // last frame has another size.
-func (s *Stream) Read(dst []uint32, w, h int) bool {
+func (s *Stream) Read(dst []uint32, w, h int) bool { return s.read(dst, w, h, false) }
+
+// ReadARGB is Read keeping the alpha channel (0xAARRGGBB; formats without
+// alpha come out opaque): a window's frame has transparent areas around the
+// popups that stick out of it.
+func (s *Stream) ReadARGB(dst []uint32, w, h int) bool { return s.read(dst, w, h, true) }
+
+func (s *Stream) read(dst []uint32, w, h int, alpha bool) bool {
 	s.frameMu.Lock()
 	defer s.frameMu.Unlock()
 	if s.frameW != w || s.frameH != h || len(dst) < w*h {
@@ -1037,8 +1044,12 @@ func (s *Stream) Read(dst []uint32, w, h int) bool {
 	}
 	src := s.frame
 	n := w * h
-	switch s.frameF {
-	case FormatBGRx, FormatBGRA:
+	switch {
+	case alpha:
+		for i := 0; i < n; i++ {
+			dst[i] = toARGB(s.frameF, le.Uint32(src[i*4:]))
+		}
+	case s.frameF == FormatBGRx || s.frameF == FormatBGRA:
 		for i := 0; i < n; i++ {
 			dst[i] = le.Uint32(src[i*4:]) & 0xffffff
 		}

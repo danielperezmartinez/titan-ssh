@@ -35,7 +35,9 @@
 // On Linux X11 there is no helper: --input injects from this process.
 //
 // A remote desktop session (ADR-0029) is --screen: the screen goes out as
-// tiles and the input comes in, on the same exec channel.
+// tiles and the input comes in, on the same exec channel. A remote apps
+// session (ADR-0034) is --apps: the windows of the published apps, each on
+// its own, and the input aimed at one of them.
 //
 // When the front cannot give the client a daemon connection it exits non-zero
 // with one stderr line, `TITAN_AGENT_ERROR <code> <message>` (see errors.go).
@@ -78,6 +80,7 @@ func main() {
 	input := flag.Bool("input", false, "connect a mouse pad session to the user's desktop helper")
 	desktop := flag.Bool("desktop", false, "run the desktop helper that injects mouse pad input")
 	screenFlag := flag.Bool("screen", false, "serve a remote desktop session: the screen out, input in (ADR-0029)")
+	appsFlag := flag.Bool("apps", false, "serve a remote apps session: the published apps' windows out, input in (ADR-0034)")
 	unattended := flag.Bool("unattended", false, "with --screen: pre-authorize the agent first, where the desktop allows it (ADR-0031 §3)")
 	remoteDesktop := flag.String("remote-desktop", "", "change the remote desktop's consent: unattended-on, unattended-off or forget, and exit")
 	removeDesk := flag.Bool("remove-desktop", false, "stop the desktop helper and delete its scheduled task, and exit")
@@ -102,7 +105,7 @@ func main() {
 		daemon: *daemon, stop: *stop, status: *status, json: *asJSON,
 		closeID: *closeID, previewID: *previewID,
 		renameID: *renameID, nameBase64: *nameB64,
-		input: *input, desktop: *desktop, removeDesktop: *removeDesk, screen: *screenFlag,
+		input: *input, desktop: *desktop, removeDesktop: *removeDesk, screen: *screenFlag, apps: *appsFlag,
 		unattended: *unattended, remoteDesktop: *remoteDesktop,
 		desktopRun: *desktopRun, cwd: *cwd, args: flag.Args(),
 	}, *bufCap)
@@ -128,6 +131,7 @@ type mode struct {
 	renameID, nameBase64          string
 	input, desktop, removeDesktop bool
 	screen, unattended            bool
+	apps                          bool
 	remoteDesktop                 string // the --remote-desktop action
 	desktopRun                    bool
 	cwd                           string
@@ -205,6 +209,8 @@ func run(stateDir string, m mode, bufCap int) error {
 	case m.screen:
 		screenUnattended = m.unattended
 		return runScreen(stateDir)
+	case m.apps:
+		return runApps(stateDir)
 	case m.desktop:
 		return runDesktop(stateDir)
 	case m.removeDesktop:

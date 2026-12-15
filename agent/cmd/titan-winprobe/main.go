@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"flag"
 	"fmt"
 	"image"
@@ -22,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/pipewire"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
@@ -61,7 +64,7 @@ func main() {
 	every := flag.Duration("every", 2*time.Second, "time between saved frames when there is no script")
 	out := flag.String("out", ".", "directory for the PNG files")
 	pointer := flag.String("pointer", "hidden", "pointer in the frames: hidden, embedded or metadata")
-	script := flag.String("script", "", "steps separated by ';': activate, wait:<duration>, type:<text>, key:<Return|Escape|Tab>, click:<x>,<y>[,right], snap")
+	script := flag.String("script", "", "steps separated by ';': activate, wait:<duration>, type:<text>, key:<Return|Escape|Tab>, click:<x>,<y>[,right], snap, pixels:<x,y x,y ...>")
 	flag.Parse()
 
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
@@ -197,7 +200,12 @@ func main() {
 	if os.Getenv("TITAN_AGENT_DEBUG") != "" {
 		pipewire.Debugf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
 	}
-	pw, err := pipewire.NewConn(ctx, int(f.Fd()), "titan-winprobe")
+	// The connection owns its own descriptor: f's finalizer would close
+	// the one it hands out.
+	fd, err := unix.Dup(int(f.Fd()))
+	check(err)
+	f.Close()
+	pw, err := pipewire.NewConn(ctx, fd, "titan-winprobe")
 	check(err)
 	defer pw.Close()
 	st, err := pw.Consume(ctx, node, "titan-winprobe-window")
@@ -288,6 +296,35 @@ func main() {
 			fi.click(gx, gy, button)
 		case "snap":
 			snap()
+		case "raw":
+			// The raw ARGB frame, little-endian u32, after a w,h header.
+			w, h := st.Size()
+			buf := make([]uint32, w*h)
+			if st.ReadARGB(buf, w, h) {
+				b := make([]byte, 8+4*len(buf))
+				binary.LittleEndian.PutUint32(b, uint32(w))
+				binary.LittleEndian.PutUint32(b[4:], uint32(h))
+				for i, v := range buf {
+					binary.LittleEndian.PutUint32(b[8+4*i:], v)
+				}
+				check(os.WriteFile(arg, b, 0o600))
+				logf("raw %dx%d to %s", w, h, arg)
+			}
+		case "pixels":
+			// The raw ARGB of a few points, to see what fills the frame
+			// around a popup.
+			w, h := st.Size()
+			buf := make([]uint32, w*h)
+			if st.ReadARGB(buf, w, h) {
+				for _, pt := range strings.Split(arg, " ") {
+					xs, ys, _ := strings.Cut(pt, ",")
+					x, _ := strconv.Atoi(xs)
+					y, _ := strconv.Atoi(ys)
+					if x >= 0 && y >= 0 && x < w && y < h {
+						logf("pixel %d,%d of %dx%d = %#08x", x, y, w, h, buf[y*w+x])
+					}
+				}
+			}
 		case "list":
 			mu.Lock()
 			for _, w := range windows {

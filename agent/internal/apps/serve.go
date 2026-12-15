@@ -1,0 +1,706 @@
+package apps
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"image"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
+)
+
+// Rect is a rectangle in the desktop's logical coordinates.
+type Rect struct{ X, Y, W, H int }
+
+// Window is a host window as the backend reports it.
+type Window struct {
+	ID       string // stable while the window lives (KWin's UUID)
+	AppID    string
+	Resource string
+	Title    string
+	Parent   string // the ID of the window it is a transient of
+	Active   bool
+	// Frame is the window with its decoration; Client without it.
+	Frame, Client Rect
+}
+
+// Capture is one window's stream of frames.
+type Capture interface {
+	// Size is the size of the last frame (0×0 before the first).
+	Size() (w, h int)
+	// ReadARGB copies the last frame into dst (0xAARRGGBB); false when it
+	// has another size.
+	ReadARGB(dst []uint32, w, h int) bool
+	// Done is closed when the stream ends (the window closed).
+	Done() <-chan struct{}
+	Close()
+}
+
+// Backend is the compositor side of a session.
+type Backend interface {
+	Windows() []Window
+	// Changed signals (coalesced) that the windows changed.
+	Changed() <-chan struct{}
+	// Done is closed when the backend can serve no more.
+	Done() <-chan struct{}
+	Open(id string) (Capture, error)
+	// Activate gives the window the focus and returns once it has it.
+	Activate(id string) error
+	CloseWindow(id string) error
+	// Resize gives the window a client area of w×h.
+	Resize(id string, w, h int) error
+	// Input injects at desktop coordinates (MoveTo).
+	Input() inject.Injector
+	// Catalog is the host's apps, icons loaded.
+	Catalog() []App
+	// Launch starts app on the host's desktop.
+	Launch(app App) error
+}
+
+// Options tune a session; the zero value takes the defaults.
+type Options struct {
+	Interval     time.Duration // shortest time between two captures of a window
+	IdleInterval time.Duration // once a window stops changing
+	RefineAfter  time.Duration // still time before JPEG tiles go again lossless
+	MaxInFlight  int           // frames per window waiting for their acknowledgement
+	SyncInterval time.Duration // how often the window list is checked without a change signal
+	HelloTimeout time.Duration
+}
+
+func (o Options) withDefaults() Options {
+	if o.Interval <= 0 {
+		o.Interval = 33 * time.Millisecond
+	}
+	if o.IdleInterval <= 0 {
+		o.IdleInterval = 100 * time.Millisecond
+	}
+	if o.RefineAfter <= 0 {
+		o.RefineAfter = 400 * time.Millisecond
+	}
+	if o.MaxInFlight <= 0 {
+		o.MaxInFlight = 2
+	}
+	if o.SyncInterval <= 0 {
+		o.SyncInterval = time.Second
+	}
+	if o.HelloTimeout <= 0 {
+		o.HelloTimeout = 15 * time.Second
+	}
+	return o
+}
+
+// Debugf, when set, logs what a session does (TITAN_AGENT_DEBUG).
+var Debugf func(format string, args ...any)
+
+func debugf(format string, args ...any) {
+	if Debugf != nil {
+		Debugf(format, args...)
+	}
+}
+
+// ErrNoHello reports a client that never sent APPS_HELLO.
+var ErrNoHello = errors.New("apps: the client sent no APPS_HELLO")
+
+// Notice codes of APPS_NOTICE.
+const (
+	NoticeLaunchFailed = "E_APP_LAUNCH"
+	NoticeNotPublished = "E_APP_NOT_PUBLISHED"
+	NoticeStreamFailed = "E_APP_STREAM"
+)
+
+// Serve runs one remote apps connection until the client goes away or the
+// backend ends.
+func Serve(conn io.ReadWriter, b Backend, opt Options) error {
+	s := &server{
+		b: b, opt: opt.withDefaults(),
+		out:     &writer{w: bufio.NewWriterSize(conn, 64*1024)},
+		windows: map[string]*served{}, byNum: map[uint32]*served{},
+		hello: make(chan struct{}), done: make(chan struct{}), writeErr: make(chan error, 1),
+	}
+	s.input = inject.NewHandler(b.Input(), &s.inputMu)
+	defer s.input.Release()
+	go s.read(conn)
+
+	select {
+	case <-s.hello:
+	case <-s.done:
+		return s.readErr
+	case <-time.After(s.opt.HelloTimeout):
+		return ErrNoHello
+	}
+	defer s.stopAll()
+
+	tick := time.NewTicker(s.opt.SyncInterval)
+	defer tick.Stop()
+	for {
+		if err := s.sync(); err != nil {
+			return err
+		}
+		select {
+		case <-s.done:
+			return s.readErr
+		case <-b.Done():
+			return errors.New("apps: the desktop connection ended")
+		case err := <-s.writeErr:
+			return err
+		case <-b.Changed():
+		case <-tick.C:
+		}
+	}
+}
+
+type server struct {
+	b   Backend
+	opt Options
+	out *writer
+
+	mu        sync.Mutex
+	published []App
+	windows   map[string]*served // by backend id
+	byNum     map[uint32]*served
+	next      uint32
+	writeErr  chan error
+	// The JPEG quality the client asked for (0 lossless).
+	qualityLocked int
+
+	inputMu sync.Mutex
+	input   *inject.Handler
+	// Where the client's pointer is (a window and a point of its frame),
+	// and which window the keys go to.
+	ptrWin   uint32
+	ptrX     int
+	ptrY     int
+	ptrValid bool
+	buttons  int
+	focus    uint32
+
+	hello   chan struct{}
+	helloOK bool
+	done    chan struct{}
+	readErr error
+}
+
+// served is one window being sent to the client.
+type served struct {
+	num  uint32
+	win  Window
+	stop chan struct{}
+	wake chan struct{}
+	done chan struct{}
+
+	mu     sync.Mutex
+	acked  uint32
+	w, h   int    // the last frame's size
+	shape  []Rect // its popups, frame pixels
+	client Rect   // its client area, frame pixels
+}
+
+// fail ends the session with err (the first one wins): a window's sender
+// could not write.
+func (s *server) fail(err error) {
+	select {
+	case s.writeErr <- err:
+	default:
+	}
+}
+
+// writer is the connection's buffered writer, shared by the windows: each
+// frame goes out whole.
+type writer struct {
+	mu sync.Mutex
+	w  *bufio.Writer
+}
+
+func (o *writer) emit(frames ...protocol.Frame) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, f := range frames {
+		if _, err := o.w.Write(protocol.Encode(f)); err != nil {
+			return err
+		}
+	}
+	return o.w.Flush()
+}
+
+// matches reports whether w belongs to a published app.
+func (s *server) matches(w Window) bool {
+	for _, a := range s.published {
+		if a.Matches(w.AppID, w.Resource) {
+			return true
+		}
+	}
+	return false
+}
+
+// sync brings the served windows in line with the backend's.
+func (s *server) sync() error {
+	current := map[string]Window{}
+	s.mu.Lock()
+	for _, w := range s.b.Windows() {
+		if s.matches(w) && w.Frame.W > 0 && w.Frame.H > 0 {
+			current[w.ID] = w
+		}
+	}
+	var gone []*served
+	for id, sv := range s.windows {
+		if _, ok := current[id]; !ok {
+			gone = append(gone, sv)
+			delete(s.windows, id)
+			delete(s.byNum, sv.num)
+		}
+	}
+	var announce []protocol.Frame
+	var start []*served
+	// Parents first, so a dialog's parent has its number when it is announced.
+	ids := make([]string, 0, len(current))
+	for id, w := range current {
+		if w.Parent == "" {
+			ids = append(ids, id)
+		}
+	}
+	for id, w := range current {
+		if w.Parent != "" {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
+		w := current[id]
+		sv, ok := s.windows[id]
+		if !ok {
+			s.next++
+			sv = &served{num: s.next, win: w, stop: make(chan struct{}), wake: make(chan struct{}, 1), done: make(chan struct{})}
+			s.windows[id] = sv
+			s.byNum[sv.num] = sv
+			start = append(start, sv)
+			announce = append(announce, s.windowFrame(sv))
+			continue
+		}
+		sv.mu.Lock()
+		old := sv.win
+		sv.win = w
+		sv.mu.Unlock()
+		if old.Title != w.Title || old.Active != w.Active || old.Parent != w.Parent || old.AppID != w.AppID {
+			announce = append(announce, s.windowFrame(sv))
+		}
+	}
+	s.mu.Unlock()
+
+	for _, sv := range gone {
+		close(sv.stop)
+		<-sv.done
+		announce = append(announce, protocol.Frame{Type: protocol.TypeAppsWindowGone, Window: sv.num})
+	}
+	if len(announce) > 0 {
+		if err := s.out.emit(announce...); err != nil {
+			return err
+		}
+	}
+	for _, sv := range start {
+		go s.serveWindow(sv)
+	}
+	return nil
+}
+
+// windowFrame is the APPS_WINDOW of sv. Called under s.mu.
+func (s *server) windowFrame(sv *served) protocol.Frame {
+	w := sv.win
+	f := protocol.Frame{Type: protocol.TypeAppsWindow, Window: sv.num, AppID: w.AppID, Title: w.Title}
+	if w.Active {
+		f.Flags |= protocol.WindowActive
+	}
+	if p, ok := s.windows[w.Parent]; ok && w.Parent != "" {
+		f.Parent = p.num
+		f.Flags |= protocol.WindowDialog
+	}
+	return f
+}
+
+func (s *server) stopAll() {
+	s.mu.Lock()
+	all := make([]*served, 0, len(s.windows))
+	for _, sv := range s.windows {
+		all = append(all, sv)
+	}
+	s.windows, s.byNum = map[string]*served{}, map[uint32]*served{}
+	s.mu.Unlock()
+	for _, sv := range all {
+		close(sv.stop)
+		<-sv.done
+	}
+}
+
+// serveWindow sends one window's frames until it is stopped or its stream
+// ends.
+func (s *server) serveWindow(sv *served) {
+	defer close(sv.done)
+	cap, err := s.b.Open(sv.win.ID)
+	if err != nil {
+		_ = s.out.emit(protocol.Frame{Type: protocol.TypeAppsNotice, Reason: NoticeStreamFailed + " " + err.Error()})
+		return
+	}
+	defer cap.Close()
+
+	var (
+		enc         *screen.Encoder
+		argb, rgb   []uint32
+		fw, fh      int
+		seq         uint32
+		lastChange  = time.Now()
+		interval    = s.opt.Interval
+		shape       []Rect
+		client      Rect
+		emitTile    = func(f protocol.Frame) error { return s.out.emitOne(sv.num, f) }
+		nextCapture time.Time
+	)
+	for {
+		sv.mu.Lock()
+		credit := seq-sv.acked < uint32(s.opt.MaxInFlight)
+		win := sv.win
+		sv.mu.Unlock()
+
+		if credit && !time.Now().Before(nextCapture) {
+			w, h := cap.Size()
+			if w > 0 && h > 0 {
+				full := false
+				if w != fw || h != fh || enc == nil {
+					fw, fh = w, h
+					enc = screen.NewEncoder(w, h)
+					argb, rgb = make([]uint32, w*h), make([]uint32, w*h)
+					full = true
+				}
+				if cap.ReadARGB(argb, w, h) {
+					nc := clientIn(win, w, h)
+					if full || nc != client {
+						client = nc
+						if err := s.out.emit(protocol.Frame{Type: protocol.TypeAppsSize, Window: sv.num,
+							Width: w, Height: h, ContentX: nc.X, ContentY: nc.Y, ContentW: nc.W, ContentH: nc.H}); err != nil {
+							s.fail(err)
+							return
+						}
+					}
+					ns := popups(argb, w, h, win)
+					for i, p := range argb {
+						if empty(p) {
+							rgb[i] = 0
+						} else {
+							rgb[i] = p & 0xffffff
+						}
+					}
+					quality := s.quality()
+					n, err := enc.Encode(rgb, full, quality, emitTile)
+					if err != nil {
+						s.fail(err)
+						return
+					}
+					shapeChanged := !sameRects(ns, shape)
+					if shapeChanged {
+						debugf("apps: window %d frame %dx%d, window %v client %v, popups %v", sv.num, w, h, win.Frame, win.Client, ns)
+						shape = ns
+						if err := s.out.emit(shapeFrame(sv.num, shape)); err != nil {
+							s.fail(err)
+							return
+						}
+					}
+					if n > 0 {
+						lastChange = time.Now()
+						interval = s.opt.Interval
+					} else if time.Since(lastChange) >= s.opt.RefineAfter && enc.Lossy() {
+						if n, err = enc.Refine(emitTile); err != nil {
+							s.fail(err)
+							return
+						}
+					} else if time.Since(lastChange) >= s.opt.RefineAfter {
+						interval = s.opt.IdleInterval
+					}
+					sv.mu.Lock()
+					sv.w, sv.h, sv.shape, sv.client = w, h, shape, client
+					sv.mu.Unlock()
+					if n > 0 || shapeChanged || full {
+						seq++
+						if err := s.out.emit(protocol.Frame{Type: protocol.TypeAppsFrameEnd, Window: sv.num, Seq: seq}); err != nil {
+							s.fail(err)
+							return
+						}
+					}
+				}
+			}
+			nextCapture = time.Now().Add(interval)
+		}
+
+		wait := time.Until(nextCapture)
+		if !credit {
+			wait = s.opt.IdleInterval
+		}
+		timer := time.NewTimer(max(wait, time.Millisecond))
+		select {
+		case <-sv.stop:
+			timer.Stop()
+			return
+		case <-cap.Done():
+			timer.Stop()
+			return
+		case <-sv.wake:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// emitOne sends a tile of window num: the encoder's SCREEN_TILE as an
+// APPS_TILE, buffered (the frame end flushes).
+func (o *writer) emitOne(num uint32, t protocol.Frame) error {
+	f := protocol.Frame{Type: protocol.TypeAppsTile, Window: num, X: t.X, Y: t.Y, Width: t.Width, Height: t.Height, Encoding: t.Encoding, Bytes: t.Bytes}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	_, err := o.w.Write(protocol.Encode(f))
+	return err
+}
+
+func (s *server) quality() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.qualityLocked
+}
+
+// clientIn is where the window's client area falls in a w×h frame of it: the
+// frame starts at the window's decorated top left (popups sticking out add
+// to the right and the bottom).
+func clientIn(win Window, w, h int) Rect {
+	r := Rect{X: win.Client.X - win.Frame.X, Y: win.Client.Y - win.Frame.Y, W: win.Client.W, H: win.Client.H}
+	if r.W <= 0 || r.H <= 0 {
+		r = Rect{0, 0, win.Frame.W, win.Frame.H}
+	}
+	r.X, r.Y = clamp(r.X, 0, w), clamp(r.Y, 0, h)
+	r.W, r.H = clamp(r.W, 0, w-r.X), clamp(r.H, 0, h-r.Y)
+	return r
+}
+
+func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+// popupCell is the grid popups are found on.
+const popupCell = 16
+
+// edgeMargin is how far past its geometry a window may still draw: Breeze's
+// one-pixel outline sits just outside it, and would join every cell around
+// the window into one "popup".
+const edgeMargin = 4
+
+// popups finds the opaque parts of a frame outside the window (its frame
+// geometry): the popups that stick out of it, as the bounding boxes of the
+// connected opaque cells of a 16-pixel grid. KWin fills the rest of the
+// frame with transparent black, which arrives as plain black when the
+// stream's format has no alpha: so pure black counts as empty too (a menu
+// is never pure black over a whole cell).
+func popups(argb []uint32, w, h int, win Window) []Rect {
+	if w <= win.Frame.W+edgeMargin && h <= win.Frame.H+edgeMargin {
+		return nil
+	}
+	ew, eh := win.Frame.W+edgeMargin, win.Frame.H+edgeMargin
+	gw, gh := (w+popupCell-1)/popupCell, (h+popupCell-1)/popupCell
+	opaque := make([]bool, gw*gh)
+	for gy := 0; gy < gh; gy++ {
+		for gx := 0; gx < gw; gx++ {
+			x0, y0 := gx*popupCell, gy*popupCell
+			if x0+popupCell <= ew && y0+popupCell <= eh {
+				continue // wholly inside the window
+			}
+		cell:
+			for y := y0; y < min(y0+popupCell, h); y++ {
+				for x := x0; x < min(x0+popupCell, w); x++ {
+					if (x >= ew || y >= eh) && !empty(argb[y*w+x]) {
+						opaque[gy*gw+gx] = true
+						break cell
+					}
+				}
+			}
+		}
+	}
+	var out []Rect
+	seen := make([]bool, len(opaque))
+	for i, o := range opaque {
+		if !o || seen[i] {
+			continue
+		}
+		b := image.Rect(i%gw, i/gw, i%gw+1, i/gw+1)
+		stack := []int{i}
+		seen[i] = true
+		for len(stack) > 0 {
+			c := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			cx, cy := c%gw, c/gw
+			b = b.Union(image.Rect(cx, cy, cx+1, cy+1))
+			for _, d := range [][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}} {
+				nx, ny := cx+d[0], cy+d[1]
+				if nx < 0 || ny < 0 || nx >= gw || ny >= gh {
+					continue
+				}
+				n := ny*gw + nx
+				if opaque[n] && !seen[n] {
+					seen[n] = true
+					stack = append(stack, n)
+				}
+			}
+		}
+		r := Rect{b.Min.X * popupCell, b.Min.Y * popupCell, b.Dx() * popupCell, b.Dy() * popupCell}
+		r.W, r.H = min(r.W, w-r.X), min(r.H, h-r.Y)
+		out = append(out, r)
+	}
+	return out
+}
+
+// empty tells a pixel of the frame that nothing covers.
+func empty(p uint32) bool { return p>>24 == 0 || p&0xffffff == 0 }
+
+func sameRects(a, b []Rect) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func shapeFrame(num uint32, rs []Rect) protocol.Frame {
+	f := protocol.Frame{Type: protocol.TypeAppsShape, Window: num}
+	for _, r := range rs {
+		f.Rects = append(f.Rects, protocol.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H})
+	}
+	return f
+}
+
+// read handles the client's frames until the connection ends.
+func (s *server) read(conn io.Reader) {
+	defer close(s.done)
+	dec := &protocol.Decoder{Max: protocol.MaxInputPayload}
+	buf := make([]byte, 16*1024)
+	for {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			frames, derr := dec.Feed(buf[:n])
+			for _, f := range frames {
+				s.handle(f)
+			}
+			if derr != nil {
+				s.readErr = derr
+				return
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				s.readErr = err
+			}
+			return
+		}
+	}
+}
+
+func (s *server) handle(f protocol.Frame) {
+	switch f.Type {
+	case protocol.TypeAppsHello:
+		s.onHello(f)
+	case protocol.TypeAppsCatalog:
+		data, _ := json.Marshal(s.b.Catalog())
+		if err := s.out.emit(protocol.Frame{Type: protocol.TypeAppsCatalog, Bytes: data}); err != nil {
+			s.fail(err)
+		}
+	case protocol.TypeAppsAck:
+		if sv := s.window(f.Window); sv != nil {
+			sv.mu.Lock()
+			if f.Seq > sv.acked {
+				sv.acked = f.Seq
+			}
+			sv.mu.Unlock()
+			poke(sv.wake)
+		}
+	case protocol.TypeAppsLaunch:
+		s.launch(string(f.Bytes))
+	case protocol.TypeAppsClose:
+		if sv := s.window(f.Window); sv != nil {
+			_ = s.b.CloseWindow(sv.win.ID)
+		}
+	case protocol.TypeAppsResize:
+		if sv := s.window(f.Window); sv != nil && f.Width > 0 && f.Height > 0 {
+			_ = s.b.Resize(sv.win.ID, f.Width, f.Height)
+		}
+	default:
+		s.handleInput(f)
+	}
+}
+
+func poke(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}
+
+func (s *server) window(num uint32) *served {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.byNum[num]
+}
+
+func (s *server) onHello(f protocol.Frame) {
+	catalog := s.b.Catalog()
+	var published []App
+	for _, id := range strings.Split(string(f.Bytes), "\n") {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		app := App{ID: id}
+		for _, a := range catalog {
+			if a.ID == id {
+				app = a
+				break
+			}
+		}
+		published = append(published, app)
+	}
+	s.mu.Lock()
+	s.published = published
+	s.qualityLocked = int(f.Quality)
+	if s.qualityLocked == protocol.QualityAuto {
+		s.qualityLocked = 75
+	}
+	first := !s.helloOK
+	s.helloOK = true
+	s.mu.Unlock()
+	if first {
+		close(s.hello)
+	}
+}
+
+func (s *server) launch(id string) {
+	s.mu.Lock()
+	var app *App
+	for i := range s.published {
+		if s.published[i].ID == id {
+			app = &s.published[i]
+		}
+	}
+	s.mu.Unlock()
+	var notice string
+	switch {
+	case app == nil:
+		notice = NoticeNotPublished + " " + id + " is not published in this session"
+	case app.Exec == "":
+		notice = NoticeLaunchFailed + " " + id + " has no desktop entry on the host"
+	default:
+		if err := s.b.Launch(*app); err != nil {
+			notice = NoticeLaunchFailed + " " + err.Error()
+		}
+	}
+	if notice != "" {
+		_ = s.out.emit(protocol.Frame{Type: protocol.TypeAppsNotice, Reason: notice})
+	}
+}

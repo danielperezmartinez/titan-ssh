@@ -61,6 +61,23 @@ const (
 	TypeCursorShape    Type = 20 // agent -> client
 	TypeCursorPos      Type = 21 // agent -> client
 	TypePointerTo      Type = 22 // client -> agent
+
+	// Remote apps frames (ADR-0034); payloads in apps.go.
+	TypeAppsHello      Type = 23 // client -> agent
+	TypeAppsCatalog    Type = 24 // both
+	TypeAppsWindow     Type = 25 // agent -> client
+	TypeAppsWindowGone Type = 26 // agent -> client
+	TypeAppsSize       Type = 27 // agent -> client
+	TypeAppsTile       Type = 28 // agent -> client
+	TypeAppsFrameEnd   Type = 29 // agent -> client
+	TypeAppsAck        Type = 30 // client -> agent
+	TypeAppsPointer    Type = 31 // client -> agent
+	TypeAppsFocus      Type = 32 // client -> agent
+	TypeAppsClose      Type = 33 // client -> agent
+	TypeAppsResize     Type = 34 // client -> agent
+	TypeAppsLaunch     Type = 35 // client -> agent
+	TypeAppsNotice     Type = 36 // agent -> client
+	TypeAppsShape      Type = 37 // agent -> client
 )
 
 // ErrUnknownType and ErrFrameTooLarge are protocol violations from a peer.
@@ -125,6 +142,19 @@ type Frame struct {
 	Seq uint32
 	// CursorPos: whether the cursor is shown.
 	Visible bool
+
+	// Remote apps frames (apps.go).
+	// The window a frame is about.
+	Window uint32
+	// AppsWindow: its parent window (0 = none), Window* flags, app id and title.
+	Parent uint32
+	Flags  uint8
+	AppID  string
+	Title  string
+	// AppsSize: where the window's client area is inside its frame.
+	ContentX, ContentY, ContentW, ContentH int
+	// AppsShape: the popups outside the client area, in frame pixels.
+	Rects []Rect
 }
 
 // Encode serializes f (header + payload) into a new byte slice.
@@ -207,6 +237,9 @@ func encodePayload(f Frame) []byte {
 		}
 		return nil
 	default:
+		if isApps(f.Type) {
+			return encodeApps(f)
+		}
 		return encodeScreen(f)
 	}
 }
@@ -289,6 +322,9 @@ func decodePayload(t Type, payload []byte) (Frame, error) {
 	default:
 		if isScreen(t) {
 			return decodeScreen(f, payload)
+		}
+		if isApps(t) {
+			return decodeApps(f, payload)
 		}
 		return f, fmt.Errorf("%w: %d", ErrUnknownType, t)
 	}

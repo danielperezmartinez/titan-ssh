@@ -1,0 +1,170 @@
+package protocol
+
+import (
+	"encoding/binary"
+	"io"
+)
+
+// Remote apps frames (ADR-0034): what a remote apps session exchanges with
+// `titan-agent --apps`. Every window of a published app travels on its own
+// as tiles, with its own flow control; the input frames of input.go
+// (POINTER_BUTTON, SCROLL, TEXT, KEY) also travel on this connection and go
+// to the window the last APPS_POINTER or APPS_FOCUS named. Nothing is
+// replayed: after a drop, a new connection gets every window again.
+//
+// Payloads, big-endian:
+//
+//	APPS_HELLO        version u8, quality u8,        client -> agent, first frame; quality as SCREEN_HELLO;
+//	                  app ids (UTF-8, '\n' between)  only windows of these apps are served
+//	APPS_CATALOG      JSON                           agent -> client: the host's apps; empty from the client
+//	                                                 asks for it
+//	APPS_WINDOW       window u32, parent u32,        a window appeared or changed; parent 0 = none
+//	                  flags u8, appIdLen u16, appId,
+//	                  title (UTF-8, the rest)
+//	APPS_WINDOW_GONE  window u32                     the window closed
+//	APPS_SIZE         window u32, w u16, h u16,      the window's frame size, and where the window itself
+//	                  cx u16, cy u16, cw u16, ch u16 (its client area) is inside it; the rest of the frame
+//	                                                 is popups. A whole frame follows
+//	APPS_TILE         window u32, then SCREEN_TILE   one rectangle of the window's next frame
+//	APPS_FRAME_END    window u32, seq u32            the window's frame is complete: show it
+//	APPS_ACK          window u32, seq u32            client -> agent: the window's frame seq was shown
+//	APPS_POINTER      window u32, x u16, y u16       client -> agent: the pointer over that point of the
+//	                                                 window's frame; buttons and scroll then act there
+//	APPS_FOCUS        window u32                     client -> agent: activate the window; keys go to it
+//	APPS_CLOSE        window u32                     client -> agent: close the window
+//	APPS_RESIZE       window u32, w u16, h u16       client -> agent: resize the client area
+//	APPS_LAUNCH       app id (UTF-8)                 client -> agent: start the published app
+//	APPS_NOTICE       `<code> <message>`             agent -> client: something the user should know
+//	                                                 (a launch that failed), not fatal
+//	APPS_SHAPE        window u32, then per rect      the opaque parts of the frame outside the client
+//	                  x u16, y u16, w u16, h u16     area (popups); the rest of it is transparent. Sent
+//	                                                 before an APPS_FRAME_END whenever it changes
+
+// AppsVersion is the remote apps protocol version this side speaks.
+const AppsVersion = 1
+
+// MaxAppsPayload bounds a frame's payload on a remote apps connection: the
+// catalog carries the apps' icons.
+const MaxAppsPayload = 8 * 1024 * 1024
+
+// APPS_WINDOW flags.
+const (
+	WindowActive uint8 = 1 << 0 // the window has the host's focus
+	WindowDialog uint8 = 1 << 1 // a transient window of its parent
+)
+
+// Rect is a rectangle of a window's frame, in pixels.
+type Rect struct{ X, Y, W, H int }
+
+func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsShape }
+
+func encodeApps(f Frame) []byte {
+	be := binary.BigEndian
+	win := func(n int) []byte {
+		b := make([]byte, 4+n)
+		be.PutUint32(b, f.Window)
+		return b
+	}
+	switch f.Type {
+	case TypeAppsHello:
+		return append([]byte{f.Version, f.Quality}, f.Bytes...)
+	case TypeAppsCatalog, TypeAppsLaunch:
+		return append([]byte(nil), f.Bytes...)
+	case TypeAppsNotice:
+		return []byte(f.Reason)
+	case TypeAppsWindow:
+		b := win(4 + 1 + 2)
+		be.PutUint32(b[4:], f.Parent)
+		b[8] = f.Flags
+		be.PutUint16(b[9:], uint16(len(f.AppID)))
+		b = append(b, f.AppID...)
+		return append(b, f.Title...)
+	case TypeAppsWindowGone, TypeAppsFocus, TypeAppsClose:
+		return win(0)
+	case TypeAppsSize:
+		b := win(12)
+		for i, v := range []int{f.Width, f.Height, f.ContentX, f.ContentY, f.ContentW, f.ContentH} {
+			be.PutUint16(b[4+2*i:], uint16(v))
+		}
+		return b
+	case TypeAppsTile:
+		tile := encodeScreen(Frame{Type: TypeScreenTile, X: f.X, Y: f.Y, Width: f.Width, Height: f.Height, Encoding: f.Encoding, Bytes: f.Bytes})
+		return append(win(0), tile...)
+	case TypeAppsFrameEnd, TypeAppsAck:
+		b := win(4)
+		be.PutUint32(b[4:], f.Seq)
+		return b
+	case TypeAppsShape:
+		b := win(8 * len(f.Rects))
+		for i, r := range f.Rects {
+			for j, v := range []int{r.X, r.Y, r.W, r.H} {
+				be.PutUint16(b[4+8*i+2*j:], uint16(v))
+			}
+		}
+		return b
+	case TypeAppsPointer, TypeAppsResize:
+		b := win(4)
+		x, y := f.X, f.Y
+		if f.Type == TypeAppsResize {
+			x, y = f.Width, f.Height
+		}
+		be.PutUint16(b[4:], uint16(x))
+		be.PutUint16(b[6:], uint16(y))
+		return b
+	}
+	return nil
+}
+
+func decodeApps(f Frame, p []byte) (Frame, error) {
+	be := binary.BigEndian
+	need := map[Type]int{
+		TypeAppsHello: 2, TypeAppsWindow: 11, TypeAppsWindowGone: 4, TypeAppsSize: 16,
+		TypeAppsTile: 4 + 9, TypeAppsFrameEnd: 8, TypeAppsAck: 8, TypeAppsPointer: 8,
+		TypeAppsFocus: 4, TypeAppsClose: 4, TypeAppsResize: 8, TypeAppsShape: 4,
+	}[f.Type]
+	if len(p) < need {
+		return f, io.ErrUnexpectedEOF
+	}
+	if need >= 4 {
+		f.Window = be.Uint32(p)
+	}
+	switch f.Type {
+	case TypeAppsHello:
+		f.Version, f.Quality = p[0], p[1]
+		f.Bytes = append([]byte(nil), p[2:]...)
+	case TypeAppsCatalog, TypeAppsLaunch:
+		f.Bytes = append([]byte(nil), p...)
+	case TypeAppsNotice:
+		f.Reason = string(p)
+	case TypeAppsWindow:
+		f.Parent = be.Uint32(p[4:])
+		f.Flags = p[8]
+		n := int(be.Uint16(p[9:]))
+		if len(p) < 11+n {
+			return f, io.ErrUnexpectedEOF
+		}
+		f.AppID = string(p[11 : 11+n])
+		f.Title = string(p[11+n:])
+	case TypeAppsSize:
+		v := func(i int) int { return int(be.Uint16(p[4+2*i:])) }
+		f.Width, f.Height, f.ContentX, f.ContentY, f.ContentW, f.ContentH = v(0), v(1), v(2), v(3), v(4), v(5)
+	case TypeAppsTile:
+		t, err := decodeScreen(Frame{Type: TypeScreenTile}, p[4:])
+		if err != nil {
+			return f, err
+		}
+		f.X, f.Y, f.Width, f.Height, f.Encoding, f.Bytes = t.X, t.Y, t.Width, t.Height, t.Encoding, t.Bytes
+	case TypeAppsFrameEnd, TypeAppsAck:
+		f.Seq = be.Uint32(p[4:])
+	case TypeAppsPointer:
+		f.X, f.Y = int(be.Uint16(p[4:])), int(be.Uint16(p[6:]))
+	case TypeAppsResize:
+		f.Width, f.Height = int(be.Uint16(p[4:])), int(be.Uint16(p[6:]))
+	case TypeAppsShape:
+		for q := p[4:]; len(q) >= 8; q = q[8:] {
+			v := func(i int) int { return int(be.Uint16(q[2*i:])) }
+			f.Rects = append(f.Rects, Rect{v(0), v(1), v(2), v(3)})
+		}
+	}
+	return f, nil
+}

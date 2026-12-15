@@ -3,13 +3,13 @@ Nombre: 'Aplicaciones remotas del host como apps del cliente'
 Estado: 'En curso'
 Estado desde: 2026-12-13
 Resumen: 'Nuevo tipo de sesión «aplicación remota» (modo seamless o rootless, como RemoteApp o Xpra): en lugar del escritorio entero, el cliente enseña solo las ventanas de las apps del host que el usuario elige, cada una como una ventana normal del cliente con su título, su icono y su entrada en la barra de tareas, aunque el programa corre en el host. Primer modo, «espejo»: la misma instancia que está abierta en el escritorio del host, usable desde los dos sitios a la vez. Se empieza con host KDE Plasma en Wayland y cliente de escritorio en Windows.'
-Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y las apps de prueba son solo eso; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial. Diseño en [[ADR-0034 Aplicaciones remotas en modo espejo]] (Propuesta, 2026-12-15).'
+Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y las apps de prueba son solo eso; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial. Diseño en [[ADR-0034 Aplicaciones remotas en modo espejo]], aceptada el 2026-12-15.'
 Bloqueada: []
 Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-15T16:33:33+01:00
+Última modificación: 2026-12-15T16:56:30+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -124,6 +124,51 @@ Consecuencias para el diseño:
 Queda por comprobar: si una ventana minimizada sigue actualizándose, el
 alfa y el origen del fotograma ampliado (metadatos de recorte de
 PipeWire), y la entrada en una app XWayland con el puntero.
+
+### Agente, 2026-12-15
+
+Hecho en Go, sin tocar aún el cliente Kotlin:
+
+- **Protocolo**: tramas 23–37 en `agent/internal/protocol/apps.go`
+  (`APPS_HELLO` con las apps publicadas, `APPS_CATALOG`, `APPS_WINDOW`,
+  `APPS_WINDOW_GONE`, `APPS_SIZE` con la zona del cliente dentro del
+  fotograma, `APPS_TILE`, `APPS_FRAME_END`/`APPS_ACK` por ventana,
+  `APPS_POINTER`, `APPS_FOCUS`, `APPS_CLOSE`, `APPS_RESIZE`,
+  `APPS_LAUNCH`, `APPS_NOTICE` y `APPS_SHAPE` con los menús que se salen).
+  `apps_test.go` fija los bytes que tendrá que replicar el códec Kotlin.
+- **KWin** (`agent/internal/kwin`): lista de ventanas, stream por ventana,
+  entrada con `fake_input` y redimensionado con un script por D-Bus.
+- **Servidor** (`agent/internal/apps`): solo anuncia ventanas de apps
+  publicadas, un stream y un control de flujo por ventana, la entrada solo
+  cae dentro de la ventana (o de un menú suyo) y solo con la ventana
+  activa, y lanzar solo admite apps publicadas. Catálogo desde los
+  `.desktop` (con Flatpak e iconos PNG o SVG). Las apps se lanzan por el
+  gestor de usuario de systemd, como hace KDE, para que tengan el entorno
+  gráfico de la sesión.
+- **`titan-agent --apps`** solo en el canal canary; el estable responde
+  `E_APPS_UNSUPPORTED`.
+
+Prueba de punta a punta en este equipo con `titan-appsprobe` (cliente de
+desarrollo que habla el protocolo y guarda las ventanas en PNG):
+
+- Catálogo: Obsidian, Konsole, Dolphin, titan-agent… con nombre e icono.
+  El de Obsidian solo existe en 512 px; se acepta como último recurso.
+- Publicando Obsidian y Konsole llegan sus ventanas (las tres de Obsidian
+  y la Konsole real), cada una en su tamaño y con la barra de título como
+  zona fuera del cliente. No se ha escrito en ninguna de ellas.
+- `APPS_LAUNCH` de Konsole abre una ventana nueva (con fish, el entorno
+  bueno), que aparece sola en el cliente. En ella: texto con ñ, € y AltGr
+  correcto, Intro, menú contextual con clic derecho (llega como
+  `APPS_SHAPE` con su rectángulo), Escape, redimensionado a 800×500 y
+  cierre desde el cliente, que llega como `APPS_WINDOW_GONE`.
+- La zona del fotograma ampliado que no cubre nada llega **opaca en
+  negro** (`0xff000000`), no transparente, y el contorno de un píxel de
+  Breeze queda justo fuera de la geometría de la ventana. La detección de
+  menús trata el negro puro como vacío y deja un margen de 4 px.
+
+Sigue pendiente: el origen del fotograma cuando un menú se sale por
+arriba o por la izquierda, HiDPI (se supone escala 1), si una minimizada
+se actualiza, apps XWayland y el cliente de escritorio.
 
 ## Criterios de finalización
 
