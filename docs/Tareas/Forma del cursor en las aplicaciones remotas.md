@@ -1,15 +1,15 @@
 ---
 Nombre: 'Forma del cursor en las aplicaciones remotas'
-Estado: 'Pendiente'
+Estado: 'Por probar'
 Estado desde: 2026-12-15
-Resumen: 'En las aplicaciones remotas, el cursor de las ventanas del cliente debería tomar la forma que tiene en el host (cursor de texto, manita…). Está implementado desde la canary 1.6.1-canary.55, pero en la prueba del usuario desde Windows el cursor sigue sin cambiar. Falta averiguar en qué punto se pierde.'
+Resumen: 'En las aplicaciones remotas, el cursor de las ventanas del cliente debería tomar la forma que tiene en el host (cursor de texto, manita…). Está implementado desde la canary 1.6.1-canary.55, pero en la prueba del usuario desde Windows el cursor seguía sin cambiar. Causa: Compose da por iguales dos cursores propios cualesquiera y se quedaba con el primero. Arreglado poniendo el cursor directamente en el componente de AWT; falta la prueba del usuario.'
 Decisiones: 'El 2026-12-15 el usuario prueba la canary.55 y el cursor no cambia; decide dejarlo para una sesión nueva. El ajuste de sesión «Mover el ratón del destino al pasar por encima» (activado por defecto, solo sobre la ventana activa) existe para que la forma cambie sin hacer clic.'
 Bloqueada: []
-Prueba: ''
+Prueba: 'Desde la canary de Windows, pasar el ratón sin clic por texto y por un enlace de Obsidian y por Konsole: cursor de texto y manita'
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-15T23:05:20+01:00
-Última modificación: 2026-12-15T23:05:20+01:00
+Última modificación: 2026-12-15T23:45:00+01:00
 ---
 
 # Forma del cursor en las aplicaciones remotas
@@ -81,14 +81,60 @@ habría que ampliar para mandar `APPS_FOCUS` y movimientos sin clic.
   mueve sin clic.
 - Probado por el usuario desde la canary de Windows.
 
+## Causa
+
+La tercera hipótesis. El agente mandaba bien cada forma (comprobado al pasar
+por encima sin clic y al cambiar entre ventanas) y el cliente la recibía, pero
+`Modifier.pointerHoverIcon` no la ponía: `AwtCursor.equals` de Compose compara
+solo `Cursor.getType()`, que es el mismo para todos los cursores propios. El
+primero se aplicaba (era la flecha) y los siguientes contaban como «el mismo».
+
 ## Verificación
 
-<Se rellena al completar: pruebas, build, comprobación real.>
+Banco de pruebas nuevo, sin tocar el escritorio real: un KWin anidado
+(`kwin_wayland --virtual --no-lockscreen`) hace de host con su propio puntero, y
+`titan-appsprobe -display <socket>` sirve sus ventanas desde el propio proceso
+(`-listen` las sirve a un cliente por TCP en loopback). El guion del probe tiene
+pasos nuevos: `move` (sin clic), `down` y `up`. Sin `--no-lockscreen` el KWin
+anidado se bloquea solo a los pocos minutos y no entrega la entrada.
+
+- KWin anidado como host y otro como cliente: con la versión anterior, el
+  cliente recibe la forma de texto y su cursor sigue en flecha. Con el
+  arreglo, flecha → texto → flecha → texto en Konsole, y flecha → texto →
+  manita → texto en una nota de Obsidian, todo sin clic.
+- Windows 11 (máquina virtual, pantalla al 150 %), leyendo el cursor real del
+  sistema: texto, manita en el enlace y flecha en la barra lateral.
+- El ajuste de pasar por encima desactivado lo cubre
+  `TestHoverFollowsOnlyWhenAskedAndFocused`.
 
 ## Cómo probarlo
 
-<Solo al pasar a `Por probar`.>
+**Dónde:** la canary de escritorio en Windows, la primera que se publique con
+este cambio en `main`. Destino: `<host-kde>`, un PC con KDE Plasma 6 en
+Wayland y una sesión gráfica abierta. La canary instala en el destino su
+propio agente canary.
+
+**Preparación:** en el host, Konsole y Obsidian abiertos, con una nota de
+Obsidian que tenga un enlace. En la canary, la sesión de tipo «apps» con los dos
+publicados.
+
+**Pasos:**
+
+1. En la ventana de Obsidian de Windows, pasar el ratón por el texto de la
+   nota, sin hacer clic.
+2. Pasarlo por el enlace, y luego por la lista de ficheros.
+3. Pasar a la ventana de Konsole (un clic para activarla) y mover el ratón por
+   la terminal y por su barra de menús.
+
+**Qué debe pasar:** cursor de texto sobre el texto y la terminal, manita sobre
+el enlace, flecha en lo demás. Solo cambia sobre la ventana activa.
+
+**Qué enviar si falla:** el paso, una captura de la ventana en Windows y otra
+en el host, y la versión de la canary (Ajustes → Acerca de).
 
 ## Resultado
 
-<Se rellena al completar: qué se hizo finalmente.>
+El cursor lo pone `ShownPointer` (en [[RemoteAppWindows]]) sobre el componente
+de AWT, sin `pointerHoverIcon`. De paso, dos ventanas que se abrían a la vez
+podían cortar la conexión al empezar (el agente creaba sus flujos de PipeWire
+en otro orden que sus números); ahora se crean de uno en uno.
