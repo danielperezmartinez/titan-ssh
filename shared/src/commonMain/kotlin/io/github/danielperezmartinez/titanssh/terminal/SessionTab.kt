@@ -335,7 +335,12 @@ class SessionTab(
 
     /** The windows of a remote apps tab (ADR-0034); null for the other types. */
     val remoteApps: RemoteApps? =
-        if (resolved.session.type == SessionType.APPS) RemoteApps(::createScreenSurface) else null
+        if (resolved.session.type == SessionType.APPS) RemoteApps(sharedClipboard(), ::createScreenSurface) else null
+
+    /** The clipboard shared with a remote apps session's host (ADR-0036), if it shares it. */
+    private fun sharedClipboard(): RemoteClipboard? =
+        if (!resolved.session.apps.clipboard) null
+        else RemoteClipboard(id, send = ::sendInput, notify = { remoteApps?.notify(it) })
 
     /** Whether this tab is a terminal: not a mouse pad nor a file browser. */
     val isTerminal: Boolean get() = resolved.session.type == SessionType.TERMINAL
@@ -1107,16 +1112,18 @@ class SessionTab(
         while (inputQueue.tryReceive().isSuccess) {
             continue
         }
-        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps, resolved.session.apps.hover) {
+        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps, resolved.session.apps.hover, resolved.session.apps.clipboard) {
             if (_status.value.phase != TabPhase.CONNECTED) markConnected()
             _mousepad.value = MousepadStatus(ready = true)
         }
         appsLink = transport
         val pump = scope.launch { for (frame in inputQueue) transport.send(frame) }
+        val clipboard = apps.clipboard?.let { scope.launch { it.run() } }
         try {
             transport.run()
         } finally {
             pump.cancel()
+            clipboard?.cancel()
             appsLink = null
         }
         transport.unavailable?.let { return appsFailed(it) }
@@ -1136,7 +1143,7 @@ class SessionTab(
      */
     fun publishApps(apps: List<String>) {
         publishedApps = apps
-        sendInput(AppsFrame.Hello(AppsCodec.VERSION, appsQuality(), apps, resolved.session.apps.hover))
+        sendInput(AppsFrame.Hello(AppsCodec.VERSION, appsQuality(), apps, resolved.session.apps.hover, resolved.session.apps.clipboard))
     }
 
     private fun appsQuality(): Int = when (resolved.session.apps.quality) {

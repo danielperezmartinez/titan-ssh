@@ -10,10 +10,22 @@ package io.github.danielperezmartinez.titanssh.terminal
  */
 object AppsCodec {
     /** The remote apps protocol version this client speaks. */
-    const val VERSION = 3
+    const val VERSION = 4
 
     /** APPS_HELLO flag (version 2 on): the host's pointer follows a plain hover over the focused window. */
     const val HELLO_HOVER = 1
+
+    /** APPS_HELLO flag: text goes between the two clipboards (ADR-0036). */
+    const val HELLO_CLIPBOARD = 2
+
+    /** [AppsFrame.Ready.flags]: the clipboards are shared. */
+    const val READY_CLIPBOARD = 1
+
+    /** The longest text that goes between the clipboards, in UTF-8 bytes. */
+    const val MAX_CLIP_TEXT = 1024 * 1024
+
+    /** What [AppsFrame.Size.scale] and [AppsFrame.Screen.scale] call a scale of 1. */
+    const val SCALE_UNIT = 120
 
     /** [AppsFrame.Window.flags]: the window has the host's focus. */
     const val WINDOW_ACTIVE = 1
@@ -45,6 +57,8 @@ object AppsCodec {
             AgentProtocol.Type.APPS_FRAME_END, AgentProtocol.Type.APPS_ACK,
             AgentProtocol.Type.APPS_POINTER, AgentProtocol.Type.APPS_RESIZE -> 8
             AgentProtocol.Type.APPS_ACTION -> 5
+            AgentProtocol.Type.APPS_READY -> 2
+            AgentProtocol.Type.APPS_SCREEN -> 10
             AgentProtocol.Type.APPS_WINDOW_GONE, AgentProtocol.Type.APPS_FOCUS,
             AgentProtocol.Type.APPS_CLOSE, AgentProtocol.Type.APPS_SHAPE -> 4
             else -> 0
@@ -61,6 +75,7 @@ object AppsCodec {
                     p[1].toInt() and 0xFF,
                     p.copyOfRange(from, p.size).decodeToString().split('\n').filter { it.isNotBlank() },
                     hover = flags and HELLO_HOVER != 0,
+                    clipboard = flags and HELLO_CLIPBOARD != 0,
                 )
             }
             AgentProtocol.Type.APPS_CATALOG -> AppsFrame.Catalog(p.copyOf())
@@ -78,6 +93,8 @@ object AppsCodec {
             AgentProtocol.Type.APPS_WINDOW_GONE -> AppsFrame.WindowGone(window)
             AgentProtocol.Type.APPS_SIZE -> AppsFrame.Size(
                 window, u16(p, 4), u16(p, 6), u16(p, 8), u16(p, 10), u16(p, 12), u16(p, 14),
+                // Agents before version 4 do not tell it.
+                scale = if (p.size >= 18) u16(p, 16) else 0,
             )
             AgentProtocol.Type.APPS_TILE -> {
                 val t = AgentProtocol.decode(AgentProtocol.Type.SCREEN_TILE, p.copyOfRange(4, p.size)) as AgentFrame.ScreenTile
@@ -99,6 +116,11 @@ object AppsCodec {
                 },
             )
             AgentProtocol.Type.APPS_ACTION -> AppsFrame.Action(window, p[4].toInt() and 0xFF)
+            AgentProtocol.Type.APPS_READY -> AppsFrame.Ready(p[0].toInt() and 0xFF, p[1].toInt() and 0xFF)
+            AgentProtocol.Type.APPS_CLIP_OFFER -> AppsFrame.ClipOffer
+            AgentProtocol.Type.APPS_CLIP_GET -> AppsFrame.ClipGet
+            AgentProtocol.Type.APPS_CLIP_TEXT -> AppsFrame.ClipText(p.decodeToString())
+            AgentProtocol.Type.APPS_SCREEN -> AppsFrame.Screen(window, u16(p, 4), u16(p, 6), u16(p, 8))
             else -> throw AgentProtocolException("Not a remote apps frame: ${type.name}")
         }
     }
@@ -106,7 +128,8 @@ object AppsCodec {
     internal fun payload(f: AppsFrame): ByteArray = when (f) {
         is AppsFrame.Hello -> {
             val head = if (f.version >= 2) {
-                byteArrayOf(f.version.toByte(), f.quality.toByte(), (if (f.hover) HELLO_HOVER else 0).toByte())
+                val flags = (if (f.hover) HELLO_HOVER else 0) or (if (f.clipboard) HELLO_CLIPBOARD else 0)
+                byteArrayOf(f.version.toByte(), f.quality.toByte(), flags.toByte())
             } else {
                 byteArrayOf(f.version.toByte(), f.quality.toByte())
             }
@@ -126,10 +149,11 @@ object AppsCodec {
             }
         }
         is AppsFrame.WindowGone -> window(f.window)
-        is AppsFrame.Size -> ByteArray(16).also {
+        is AppsFrame.Size -> ByteArray(if (f.scale > 0) 18 else 16).also {
             putU32(it, 0, f.window)
             listOf(f.width, f.height, f.contentX, f.contentY, f.contentW, f.contentH)
                 .forEachIndexed { i, v -> putU16(it, 4 + 2 * i, v) }
+            if (f.scale > 0) putU16(it, 16, f.scale)
         }
         is AppsFrame.Tile -> {
             val tile = AgentProtocol.encode(f.tile)
@@ -145,6 +169,12 @@ object AppsCodec {
             putU32(it, 0, f.window); putU16(it, 4, f.width); putU16(it, 6, f.height)
         }
         is AppsFrame.Action -> window(f.window) + f.action.toByte()
+        is AppsFrame.Ready -> byteArrayOf(f.version.toByte(), f.flags.toByte())
+        AppsFrame.ClipOffer, AppsFrame.ClipGet -> ByteArray(0)
+        is AppsFrame.ClipText -> f.text.encodeToByteArray()
+        is AppsFrame.Screen -> ByteArray(10).also {
+            putU32(it, 0, f.window); putU16(it, 4, f.width); putU16(it, 6, f.height); putU16(it, 8, f.scale)
+        }
         is AppsFrame.Launch -> f.appId.encodeToByteArray()
         is AppsFrame.Notice -> f.text.encodeToByteArray()
         is AppsFrame.Shape -> ByteArray(4 + 8 * f.rects.size).also {
@@ -185,10 +215,16 @@ data class AppsRect(val x: Int, val y: Int, val width: Int, val height: Int)
 sealed interface AppsFrame : AgentFrame {
     /**
      * Client → agent, first frame: the protocol [version], the JPEG [quality] (as `SCREEN_HELLO`), the
-     * published [apps] and (version 2 on) whether the host's pointer follows a plain [hover]. Sent again
-     * to change them.
+     * published [apps] and (version 2 on) whether the host's pointer follows a plain [hover] and
+     * whether the clipboards are one. Sent again to change them.
      */
-    data class Hello(val version: Int, val quality: Int, val apps: List<String>, val hover: Boolean = false) : AppsFrame {
+    data class Hello(
+        val version: Int,
+        val quality: Int,
+        val apps: List<String>,
+        val hover: Boolean = false,
+        val clipboard: Boolean = false,
+    ) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_HELLO
     }
 
@@ -212,7 +248,8 @@ sealed interface AppsFrame : AgentFrame {
     /**
      * Agent → client: [window]'s frame is [width]×[height] and its client area
      * the content rectangle inside it; the rest is the host's decoration or
-     * popups. A whole frame follows.
+     * popups. [scale] is its pixels per logical pixel of the host, in 120ths
+     * (0 when the agent does not tell). A whole frame follows.
      */
     data class Size(
         val window: Long,
@@ -222,6 +259,7 @@ sealed interface AppsFrame : AgentFrame {
         val contentY: Int,
         val contentW: Int,
         val contentH: Int,
+        val scale: Int = 0,
     ) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_SIZE
     }
@@ -256,7 +294,7 @@ sealed interface AppsFrame : AgentFrame {
         override val type get() = AgentProtocol.Type.APPS_CLOSE
     }
 
-    /** Client → agent: resize [window]'s client area. */
+    /** Client → agent: resize [window]'s client area, in pixels of its frame. */
     data class Resize(val window: Long, val width: Int, val height: Int) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_RESIZE
     }
@@ -283,5 +321,42 @@ sealed interface AppsFrame : AgentFrame {
      */
     data class Action(val window: Long, val action: Int) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_ACTION
+    }
+
+    /**
+     * Agent → client (version 4 on): the answer to [Hello]. Only an agent that
+     * sends it understands the frames below; [flags] are `AppsCodec.READY_*`.
+     */
+    data class Ready(val version: Int, val flags: Int) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_READY
+    }
+
+    /** Client → agent: something new was copied on the client; the host's clipboard is it from now on. */
+    data object ClipOffer : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_CLIP_OFFER
+    }
+
+    /** Agent → client: an app of the host is pasting what the client offered. */
+    data object ClipGet : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_CLIP_GET
+    }
+
+    /** Client → agent, the answer to [ClipGet], empty for none; agent → client, what was copied in a published app. */
+    class ClipText(val text: String) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_CLIP_TEXT
+        override fun equals(other: Any?) = other is ClipText && text == other.text
+        override fun hashCode() = text.hashCode()
+
+        // Never the text: it may be a password, and this ends up in logs.
+        override fun toString() = "ClipText(${text.length} chars)"
+    }
+
+    /**
+     * Client → agent: show [window] on a screen of its own that nobody sees, its
+     * client area of [width]×[height] logical pixels drawn at [scale] 120ths
+     * (ADR-0036). A [width] of 0 puts it back where it was.
+     */
+    data class Screen(val window: Long, val width: Int, val height: Int, val scale: Int) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_SCREEN
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
 import io.github.danielperezmartinez.titanssh.ScreenCapturePolicy
 import io.github.danielperezmartinez.titanssh.config.ConfigController
 import io.github.danielperezmartinez.titanssh.terminal.OpenAppRequest
@@ -27,6 +28,10 @@ import io.github.danielperezmartinez.titanssh.ui.AppActivities
 import io.github.danielperezmartinez.titanssh.ui.RemoteAppContract
 import io.github.danielperezmartinez.titanssh.ui.RemoteAppIcons
 import io.github.danielperezmartinez.titanssh.ui.RemoteAppScreen
+import io.github.danielperezmartinez.titanssh.ui.leaveRemoteWindow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * One window of a remote app (ADR-0035), as a document: it has its own entry
@@ -36,6 +41,8 @@ import io.github.danielperezmartinez.titanssh.ui.RemoteAppScreen
  * through [OpenRemoteAppActivity] and leaves.
  */
 class RemoteAppActivity : ComponentActivity() {
+    private var leaving: Job? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         AppActivities.install(application)
         enableEdgeToEdge(
@@ -55,6 +62,31 @@ class RemoteAppActivity : ComponentActivity() {
             val controller = RemoteAppsHub.controller
             if (tab != null && controller != null) Content(tab, key, controller) else LaunchedEffect(Unit) { tabGone() }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        leaving?.cancel()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // A moment, so going to another app and back does not move the window twice.
+        leaving = lifecycleScope.launch {
+            delay(LEAVE_MILLIS)
+            leaveWindow()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) leaveWindow()
+    }
+
+    /** The window goes back to its place on the host: nobody looks at it here. */
+    private fun leaveWindow() {
+        val tab = RemoteAppsHub.tabs.value.firstOrNull { it.id == intent.getStringExtra(RemoteAppContract.EXTRA_TAB) }
+        tab?.leaveRemoteWindow(intent.getLongExtra(RemoteAppContract.EXTRA_WINDOW, 0L))
     }
 
     @Composable
@@ -90,6 +122,10 @@ class RemoteAppActivity : ComponentActivity() {
             startActivity(RemoteAppContract.open(this, session, app))
         }
         finishAndRemoveTask()
+    }
+
+    private companion object {
+        const val LEAVE_MILLIS = 5_000L
     }
 }
 

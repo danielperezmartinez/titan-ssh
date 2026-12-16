@@ -34,6 +34,16 @@ class RemoteAppPaneTest {
     }
 
     @Test
+    fun a_window_drawn_for_the_phone_shows_pixel_by_pixel() {
+        // 1080 pixels at 2.625 are 411 dp, which are 1079 pixels.
+        val pane = RemoteAppPane(1080f, 2205f, AppsRect(0, 95, 1079, 2205))
+        assertEquals(1f, pane.scale)
+        assertEquals(pane.left, kotlin.math.round(pane.left))
+        assertEquals(-95f, pane.top)
+        assertEquals(2f, RemoteAppPane(1080f, 2205f, AppsRect(0, 95, 1079, 2205), zoom = 2f).scale)
+    }
+
+    @Test
     fun an_open_menu_that_sticks_out_grows_what_is_shown() {
         val w = window(1, content = AppsRect(0, 30, 360, 720), shape = listOf(AppsRect(360, 60, 200, 300)))
         assertEquals(AppsRect(0, 30, 560, 720), w.shownArea())

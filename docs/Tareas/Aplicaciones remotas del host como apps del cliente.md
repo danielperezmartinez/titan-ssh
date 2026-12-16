@@ -13,7 +13,7 @@ Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-16T08:22:13+01:00
+Última modificación: 2026-12-16T11:00:00+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -249,17 +249,21 @@ Para cerrar esta tarea:
   [[Ventanas de apps remotas sin el marco del cliente]] y
   [[Prueba de las aplicaciones remotas desde Windows]]: solo falta la prueba del
   usuario.
-- [[Portapapeles de texto en las aplicaciones remotas]]: lo siguiente que se
-  propone desarrollar.
+- [[Portapapeles de texto en las aplicaciones remotas]]: hecho
+  ([[ADR-0036 Portapapeles y pantalla propia en las aplicaciones remotas]]),
+  falta la prueba del usuario.
 
 Mejoras aparte:
 
 - [[Publicar a mano una app remota]]
-- [[Nitidez y escalado HiDPI en las aplicaciones remotas]]
+- [[Nitidez y escalado HiDPI en las aplicaciones remotas]]: hecho, falta la
+  prueba del usuario.
+- [[Menús que sobresalen por arriba en las aplicaciones remotas]]
 
 Ideas sin priorizar:
 
-- [[Devolver su tamaño a la ventana del host al dejar el móvil]]
+- [[Devolver su tamaño a la ventana del host al dejar el móvil]]: resuelto con
+  la nitidez.
 - [[Accesos directos de escritorio a las apps remotas]]
 - [[Modo aislado de las aplicaciones remotas]]
 - [[Aplicaciones remotas en otros hosts además de KDE Wayland]]

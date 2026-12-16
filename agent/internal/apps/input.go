@@ -69,7 +69,7 @@ func (s *server) handleInput(f protocol.Frame) {
 		s.focus = f.Window
 		s.inputMu.Unlock()
 		if sv := s.window(f.Window); sv != nil {
-			_ = s.b.Activate(sv.win.ID)
+			_ = s.b.Activate(sv.id)
 		}
 	case protocol.TypeText, protocol.TypeKey:
 		release := f.Type == protocol.TypeKey && f.Action == protocol.ActionUp
@@ -90,7 +90,7 @@ func (s *server) focused() bool {
 	if sv == nil {
 		return false
 	}
-	return s.b.Activate(sv.win.ID) == nil
+	return s.b.Activate(sv.id) == nil
 }
 
 // movePointer puts the host's pointer where the client's is, if that is in
@@ -108,11 +108,13 @@ func (s *server) movePointer(activate bool) bool {
 		return false
 	}
 	sv.mu.Lock()
-	win, client, shape := sv.win, sv.client, sv.shape
+	win, client, shape, scale := sv.win, sv.client, sv.shape, sv.scale
 	sv.mu.Unlock()
 	if !inside(x, y, client) && !insideAny(x, y, shape) {
 		return false
 	}
+	// From the frame's pixels to the desktop's.
+	x, y = logical(x, scale), logical(y, scale)
 	if activate {
 		if err := s.b.Activate(win.ID); err != nil {
 			return false
@@ -154,12 +156,12 @@ func (s *server) hoverPointer() {
 		return
 	}
 	sv.mu.Lock()
-	win, client, shape := sv.win, sv.client, sv.shape
+	win, client, shape, scale := sv.win, sv.client, sv.shape, sv.scale
 	sv.mu.Unlock()
 	if !win.Active || (!inside(x, y, client) && !insideAny(x, y, shape)) {
 		return
 	}
-	_ = s.b.Input().MoveTo(win.Frame.X+x, win.Frame.Y+y)
+	_ = s.b.Input().MoveTo(win.Frame.X+logical(x, scale), win.Frame.Y+logical(y, scale))
 }
 
 // Mover is a Backend that knows the monitors and can move windows: the

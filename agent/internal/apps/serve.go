@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"image"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,9 @@ type Window struct {
 	Minimized, Maximized bool
 	// Frame is the window with its decoration; Client without it.
 	Frame, Client Rect
+	// Scale is the pixels per logical pixel of its stream: its screen's.
+	// 0 counts as 1.
+	Scale float64
 }
 
 // Capture is one window's stream of frames.
@@ -133,7 +137,8 @@ func Serve(conn io.ReadWriter, b Backend, opt Options) error {
 		b: b, opt: opt.withDefaults(),
 		out:     &writer{w: bufio.NewWriterSize(conn, 64*1024)},
 		windows: map[string]*served{}, byNum: map[uint32]*served{},
-		hello: make(chan struct{}), done: make(chan struct{}), writeErr: make(chan error, 1),
+		screens: make(chan screenOrder, 64),
+		hello:   make(chan struct{}), done: make(chan struct{}), writeErr: make(chan error, 1),
 	}
 	s.input = inject.NewHandler(b.Input(), &s.inputMu)
 	defer s.input.Release()
@@ -147,6 +152,7 @@ func Serve(conn io.ReadWriter, b Backend, opt Options) error {
 		return ErrNoHello
 	}
 	defer s.stopAll()
+	go s.placeWindows()
 
 	tick := time.NewTicker(s.opt.SyncInterval)
 	defer tick.Stop()
@@ -184,6 +190,10 @@ type server struct {
 	hover bool
 	// The protocol version the client speaks.
 	version uint8
+	// The client's clipboard, while it shares it (clipboard.go).
+	clip clipboard
+	// Windows for a screen of their own, in order (phone.go).
+	screens chan screenOrder
 
 	inputMu sync.Mutex
 	input   *inject.Handler
@@ -212,7 +222,8 @@ type server struct {
 // served is one window being sent to the client.
 type served struct {
 	num  uint32
-	win  Window
+	id   string   // the backend's
+	win  Window   // under mu, and only sync writes it
 	bare bareness // under server.mu
 	stop chan struct{}
 	wake chan struct{}
@@ -220,9 +231,10 @@ type served struct {
 
 	mu     sync.Mutex
 	acked  uint32
-	w, h   int    // the last frame's size
-	shape  []Rect // its popups, frame pixels
-	client Rect   // its client area, frame pixels
+	w, h   int     // the last frame's size
+	scale  float64 // its pixels per logical pixel
+	shape  []Rect  // its popups, frame pixels
+	client Rect    // its client area, frame pixels
 }
 
 // fail ends the session with err (the first one wins): a window's sender
@@ -299,7 +311,7 @@ func (s *server) sync() error {
 		sv, ok := s.windows[id]
 		if !ok {
 			s.next++
-			sv = &served{num: s.next, win: w, stop: make(chan struct{}), wake: make(chan struct{}, 1), done: make(chan struct{})}
+			sv = &served{num: s.next, id: id, win: w, stop: make(chan struct{}), wake: make(chan struct{}, 1), done: make(chan struct{})}
 			sv.bare.shown = w.Bare
 			s.windows[id] = sv
 			s.byNum[sv.num] = sv
@@ -328,6 +340,7 @@ func (s *server) sync() error {
 		close(sv.stop)
 		<-sv.done
 		announce = append(announce, protocol.Frame{Type: protocol.TypeAppsWindowGone, Window: sv.num})
+		s.order(screenOrder{id: sv.id})
 	}
 	if len(announce) > 0 {
 		if err := s.out.emit(announce...); err != nil {
@@ -375,7 +388,7 @@ func (s *server) stopAll() {
 // ends.
 func (s *server) serveWindow(sv *served) {
 	defer close(sv.done)
-	cap, err := s.b.Open(sv.win.ID)
+	cap, err := s.b.Open(sv.id)
 	if err != nil {
 		_ = s.out.emit(protocol.Frame{Type: protocol.TypeAppsNotice, Reason: NoticeStreamFailed + " " + err.Error()})
 		return
@@ -391,6 +404,9 @@ func (s *server) serveWindow(sv *served) {
 		interval    = s.opt.Interval
 		shape       []Rect
 		client      Rect
+		scale       float64
+		shown       Window    // the window as its last frame showed it
+		staleSince  time.Time // when its report stopped being of that frame
 		emitTile    = func(f protocol.Frame) error { return s.out.emitOne(sv.num, f) }
 		nextCapture time.Time
 		cursorSeen  uint32
@@ -423,16 +439,30 @@ func (s *server) serveWindow(sv *served) {
 					full = true
 				}
 				if cap.ReadARGB(argb, w, h) {
-					nc := clientIn(win, w, h)
-					if full || nc != client {
-						client = nc
+					// The window has another size but its frame is still the old one.
+					if !full && resized(shown, win) && !fits(win, w, h) {
+						if staleSince.IsZero() {
+							staleSince = time.Now()
+						}
+						if time.Since(staleSince) < staleFrame {
+							win = shown
+						}
+					} else {
+						staleSince = time.Time{}
+					}
+					shown = win
+					ns := frameScale(win, w, h, scale)
+					nc := clientIn(win, w, h, ns)
+					if full || nc != client || ns != scale {
+						client, scale = nc, ns
 						if err := s.out.emit(protocol.Frame{Type: protocol.TypeAppsSize, Window: sv.num,
-							Width: w, Height: h, ContentX: nc.X, ContentY: nc.Y, ContentW: nc.W, ContentH: nc.H}); err != nil {
+							Width: w, Height: h, ContentX: nc.X, ContentY: nc.Y, ContentW: nc.W, ContentH: nc.H,
+							Scale: uint16(math.Round(ns * protocol.ScaleUnit))}); err != nil {
 							s.fail(err)
 							return
 						}
 					}
-					ns := popups(argb, w, h, win)
+					np := popups(argb, w, h, win, scale)
 					for i, p := range argb {
 						if empty(p) {
 							rgb[i] = 0
@@ -446,10 +476,10 @@ func (s *server) serveWindow(sv *served) {
 						s.fail(err)
 						return
 					}
-					shapeChanged := !sameRects(ns, shape)
+					shapeChanged := !sameRects(np, shape)
 					if shapeChanged {
-						debugf("apps: window %d frame %dx%d, window %v client %v, popups %v", sv.num, w, h, win.Frame, win.Client, ns)
-						shape = ns
+						debugf("apps: window %d frame %dx%d, window %v client %v, popups %v", sv.num, w, h, win.Frame, win.Client, np)
+						shape = np
 						if err := s.out.emit(shapeFrame(sv.num, shape)); err != nil {
 							s.fail(err)
 							return
@@ -467,7 +497,7 @@ func (s *server) serveWindow(sv *served) {
 						interval = s.opt.IdleInterval
 					}
 					sv.mu.Lock()
-					sv.w, sv.h, sv.shape, sv.client = w, h, shape, client
+					sv.w, sv.h, sv.scale, sv.shape, sv.client = w, h, scale, shape, client
 					sv.mu.Unlock()
 					if n > 0 || shapeChanged || full {
 						seq++
@@ -541,14 +571,69 @@ func (s *server) quality() int {
 	return s.qualityLocked
 }
 
-// clientIn is where the window's client area falls in a w×h frame of it: the
-// frame starts at the window's decorated top left (popups sticking out add
-// to the right and the bottom).
-func clientIn(win Window, w, h int) Rect {
+// staleFrame is how long a frame may keep its size after its window changed
+// before it counts as a frame of the new one (a menu made it bigger).
+const staleFrame = 500 * time.Millisecond
+
+func resized(a, b Window) bool {
+	return a.Frame.W != b.Frame.W || a.Frame.H != b.Frame.H || a.Scale != b.Scale
+}
+
+// fits tells whether a w×h frame is exactly the window, no popups out of it.
+func fits(win Window, w, h int) bool { return sizedAt(win, w, h, win.Scale) }
+
+func sizedAt(win Window, w, h int, s float64) bool {
+	if s <= 0 {
+		s = 1
+	}
+	return abs(scaled(win.Frame.W, s)-w) <= 1 && abs(scaled(win.Frame.H, s)-h) <= 1
+}
+
+// frameScale is the pixels per logical pixel of a w×h frame of win: the one
+// that gives its size, as the frame and the window's report change at
+// different times; prev is the scale of the frame before. Popups that stick
+// out make the frame bigger than any gives.
+func frameScale(win Window, w, h int, prev float64) float64 {
+	now := win.Scale
+	if now <= 0 {
+		now = 1
+	}
+	for _, s := range []float64{now, prev} {
+		if s > 0 && sizedAt(win, w, h, s) {
+			return s
+		}
+	}
+	if prev > 0 && (w+1 < scaled(win.Frame.W, now) || h+1 < scaled(win.Frame.H, now)) {
+		return prev
+	}
+	return now
+}
+
+// scaled is v logical pixels in pixels of scale s; logical is the way back.
+func scaled(v int, s float64) int { return int(math.Round(float64(v) * s)) }
+
+func logical(v int, s float64) int {
+	if s <= 0 {
+		return v
+	}
+	return int(math.Round(float64(v) / s))
+}
+
+// pixels is r in the pixels of a frame of scale s.
+func (r Rect) pixels(s float64) Rect {
+	x, y := scaled(r.X, s), scaled(r.Y, s)
+	return Rect{X: x, Y: y, W: scaled(r.X+r.W, s) - x, H: scaled(r.Y+r.H, s) - y}
+}
+
+// clientIn is where the window's client area falls in a w×h frame of it of
+// this scale: the frame starts at the window's decorated top left (popups
+// sticking out add to the right and the bottom).
+func clientIn(win Window, w, h int, scale float64) Rect {
 	r := Rect{X: win.Client.X - win.Frame.X, Y: win.Client.Y - win.Frame.Y, W: win.Client.W, H: win.Client.H}
 	if r.W <= 0 || r.H <= 0 {
 		r = Rect{0, 0, win.Frame.W, win.Frame.H}
 	}
+	r = r.pixels(scale)
 	r.X, r.Y = clamp(r.X, 0, w), clamp(r.Y, 0, h)
 	r.W, r.H = clamp(r.W, 0, w-r.X), clamp(r.H, 0, h-r.Y)
 	return r
@@ -559,7 +644,8 @@ func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
 // popupCell is the grid popups are found on.
 const popupCell = 16
 
-// edgeMargin is how far past its geometry a window may still draw: Breeze's
+// edgeMargin is how far past its geometry, in logical pixels, a window may
+// still draw: Breeze's
 // one-pixel outline sits just outside it, and would join every cell around
 // the window into one "popup".
 const edgeMargin = 4
@@ -570,11 +656,12 @@ const edgeMargin = 4
 // frame with transparent black, which arrives as plain black when the
 // stream's format has no alpha: so pure black counts as empty too (a menu
 // is never pure black over a whole cell).
-func popups(argb []uint32, w, h int, win Window) []Rect {
-	if w <= win.Frame.W+edgeMargin && h <= win.Frame.H+edgeMargin {
+func popups(argb []uint32, w, h int, win Window, scale float64) []Rect {
+	margin := int(math.Ceil(edgeMargin * scale))
+	ew, eh := scaled(win.Frame.W, scale)+margin, scaled(win.Frame.H, scale)+margin
+	if w <= ew && h <= eh {
 		return nil
 	}
-	ew, eh := win.Frame.W+edgeMargin, win.Frame.H+edgeMargin
 	gw, gh := (w+popupCell-1)/popupCell, (h+popupCell-1)/popupCell
 	opaque := make([]bool, gw*gh)
 	for gy := 0; gy < gh; gy++ {
@@ -653,7 +740,7 @@ func shapeFrame(num uint32, rs []Rect) protocol.Frame {
 // read handles the client's frames until the connection ends.
 func (s *server) read(conn io.Reader) {
 	defer close(s.done)
-	dec := &protocol.Decoder{Max: protocol.MaxInputPayload}
+	dec := &protocol.Decoder{Max: protocol.MaxClipText}
 	buf := make([]byte, 16*1024)
 	for {
 		n, err := conn.Read(buf)
@@ -698,12 +785,23 @@ func (s *server) handle(f protocol.Frame) {
 		s.launch(string(f.Bytes))
 	case protocol.TypeAppsClose:
 		if sv := s.window(f.Window); sv != nil {
-			_ = s.b.CloseWindow(sv.win.ID)
+			_ = s.b.CloseWindow(sv.id)
 		}
 	case protocol.TypeAppsResize:
 		if sv := s.window(f.Window); sv != nil && f.Width > 0 && f.Height > 0 {
-			_ = s.b.Resize(sv.win.ID, f.Width, f.Height)
+			sv.mu.Lock()
+			scale := sv.scale
+			sv.mu.Unlock()
+			_ = s.b.Resize(sv.id, logical(f.Width, scale), logical(f.Height, scale))
 		}
+	case protocol.TypeAppsScreen:
+		if sv := s.window(f.Window); sv != nil {
+			s.order(screenOrder{id: sv.id, w: f.Width, h: f.Height, scale: float64(f.Scale) / protocol.ScaleUnit})
+		}
+	case protocol.TypeAppsClipOffer:
+		s.offerClip()
+	case protocol.TypeAppsClipText:
+		s.clip.answer(string(f.Bytes))
 	default:
 		s.handleInput(f)
 	}
@@ -750,6 +848,15 @@ func (s *server) onHello(f protocol.Frame) {
 	first := !s.helloOK
 	s.helloOK = true
 	s.mu.Unlock()
+	if f.Version >= 4 {
+		ready := protocol.Frame{Type: protocol.TypeAppsReady, Version: protocol.AppsVersion}
+		if s.shareClip(f.Flags&protocol.AppsClipboard != 0) {
+			ready.Flags |= protocol.AppsReadyClipboard
+		}
+		if err := s.out.emit(ready); err != nil {
+			s.fail(err)
+		}
+	}
 	if first {
 		close(s.hello)
 	}

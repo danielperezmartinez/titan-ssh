@@ -3,6 +3,7 @@ package io.github.danielperezmartinez.titanssh.ui
 import io.github.danielperezmartinez.titanssh.terminal.AppsRect
 import io.github.danielperezmartinez.titanssh.terminal.RemoteAppWindow
 import io.github.danielperezmartinez.titanssh.terminal.ScreenViewport
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -36,14 +37,19 @@ internal class RemoteAppPane(
     focusX: Float = area.width / 2f,
     focusY: Float = area.height / 2f,
 ) {
-    private val viewport = ScreenViewport(viewW, viewH, area.width, area.height, zoom, focusX, focusY)
+    // A window drawn for this view misses its size by the rounding of a pixel: shown as it is, not resampled.
+    private val exact = area.width > 0 && area.height > 0 &&
+        abs(minOf(viewW / area.width, viewH / area.height) - 1f) < EXACT_WITHIN
+    private val viewport = ScreenViewport(viewW, viewH, area.width, area.height, zoom, focusX, focusY, actualSize = exact)
 
     /** View pixels per pixel of the host. */
     val scale: Float get() = viewport.scale
 
     /** Where the frame's own top-left corner lands in the view. */
-    val left: Float get() = viewport.offsetX - area.x * scale
-    val top: Float get() = viewport.offsetY - area.y * scale
+    val left: Float get() = aligned(viewport.offsetX) - area.x * scale
+    val top: Float get() = aligned(viewport.offsetY) - area.y * scale
+
+    private fun aligned(offset: Float) = if (scale == 1f) offset.roundToInt().toFloat() else offset
 
     /** The pixel of the frame under view point ([x], [y]), kept in the area. */
     fun toFrame(x: Float, y: Float): Pair<Int, Int> {
@@ -69,12 +75,16 @@ internal class RemoteAppPane(
     /** The point of the area in the middle of the view. */
     val shownX: Float get() = if (scale <= 0f) area.width / 2f else (viewW / 2f - viewport.offsetX) / scale
     val shownY: Float get() = if (scale <= 0f) area.height / 2f else (viewH / 2f - viewport.offsetY) / scale
+
+    private companion object {
+        const val EXACT_WITHIN = 0.01f
+    }
 }
 
 /**
  * The size the host's window takes to fill a view of [viewW]×[viewH] pixels at
- * [density] (ADR-0035): a pixel of the host per dp, so its text reads like the
- * phone's. Null while the view is too small to be a window.
+ * [density] (ADR-0035): a logical pixel of the host per dp, so its text reads
+ * like the phone's. Null while the view is too small to be a window.
  */
 internal fun phoneWindowSize(viewW: Int, viewH: Int, density: Float): Pair<Int, Int>? {
     if (density <= 0f) return null

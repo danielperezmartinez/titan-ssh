@@ -29,7 +29,7 @@ class RemoteAppsTest {
 
     @Test
     fun a_window_shows_its_frame_when_it_ends() {
-        val apps = RemoteApps(::FakeSurface)
+        val apps = RemoteApps(newSurface = ::FakeSurface)
         apps.apply(AppsFrame.Window(5, 0, AppsCodec.WINDOW_ACTIVE, "org.kde.konsole", "fish"))
         val w = apps.windows.value.single()
         assertEquals("fish", w.title)
@@ -56,7 +56,7 @@ class RemoteAppsTest {
 
     @Test
     fun a_dialog_names_its_owner_by_key() {
-        val apps = RemoteApps(::FakeSurface)
+        val apps = RemoteApps(newSurface = ::FakeSurface)
         apps.apply(AppsFrame.Window(1, 0, 0, "obsidian", "vault"))
         apps.apply(AppsFrame.Window(2, 1, AppsCodec.WINDOW_DIALOG, "obsidian", "Abrir"))
         val (main, dialog) = apps.windows.value
@@ -66,7 +66,7 @@ class RemoteAppsTest {
 
     @Test
     fun a_reconnection_keeps_the_same_windows() {
-        val apps = RemoteApps(::FakeSurface)
+        val apps = RemoteApps(newSurface = ::FakeSurface)
         apps.apply(AppsFrame.Window(1, 0, 0, "org.kde.konsole", "fish"))
         apps.apply(AppsFrame.Window(2, 0, 0, "obsidian", "vault"))
         apps.apply(AppsFrame.Window(3, 0, 0, "obsidian", "notes"))
@@ -92,7 +92,7 @@ class RemoteAppsTest {
 
     @Test
     fun the_catalog_is_sorted_and_a_bad_one_is_empty() {
-        val apps = RemoteApps(::FakeSurface)
+        val apps = RemoteApps(newSurface = ::FakeSurface)
         apps.apply(AppsFrame.Catalog("""[{"id":"b","name":"zeta"},{"id":"a","name":"Alfa","icon":"eA==","iconType":"png","extra":1}]""".encodeToByteArray()))
         assertEquals(listOf("a", "b"), apps.catalog.value!!.map { it.id })
         assertEquals("png", apps.catalog.value!!.first().iconType)
@@ -102,7 +102,7 @@ class RemoteAppsTest {
 
     @Test
     fun a_notice_shows_until_dismissed() {
-        val apps = RemoteApps(::FakeSurface)
+        val apps = RemoteApps(newSurface = ::FakeSurface)
         apps.apply(AppsFrame.Notice("E_APP_LAUNCH no"))
         assertEquals("E_APP_LAUNCH no", apps.notice.value)
         apps.dismissNotice()
@@ -111,7 +111,7 @@ class RemoteAppsTest {
 
     @Test
     fun keeps_the_pointer_image_the_agent_sends() {
-        val apps = RemoteApps(::FakeSurface)
+        val apps = RemoteApps(newSurface = ::FakeSurface)
         assertNull(apps.cursor.value)
         // 2×1: opaque black, half-transparent white (u32 big-endian ARGB).
         val raw = byteArrayOf(0xFF.toByte(), 0, 0, 0, 0x80.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
@@ -129,7 +129,7 @@ class RemoteAppsTest {
 
     @Test
     fun a_window_without_a_host_frame_is_bare_and_its_actions_go_out_by_key() = runBlocking {
-        val apps = RemoteApps(::FakeSurface)
+        val apps = RemoteApps(newSurface = ::FakeSurface)
         apps.apply(AppsFrame.Window(3, 0, AppsCodec.WINDOW_BARE, "obsidian", "vault"))
         val w = apps.windows.value.single()
         assertTrue(w.bare)

@@ -169,6 +169,22 @@ func (c *Conn) Forget(id uint32) {
 	}
 }
 
+// Serve delivers the events of id, an object the compositor made (it came in
+// an event as a new id), to h. Call it from the handler of that event, so
+// none is missed; Drop it after its destructor request.
+func (c *Conn) Serve(id uint32, h Handler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.handlers[id] = h
+}
+
+// Drop forgets an object of the compositor's: nobody confirms its end.
+func (c *Conn) Drop(id uint32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.handlers, id)
+}
+
 // Request argument types beyond uint32, int32, string and []byte (an array).
 type (
 	// Fd is a file descriptor passed with the request; the connection does

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -160,6 +161,10 @@ private fun RemoteWindow(
         val focused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(focused) {
             if (focused) send { AppsFrame.Focus(it) }
+        }
+        DisposableEffect(focused) {
+            apps.clipboard?.focus(key, focused)
+            onDispose { apps.clipboard?.focus(key, false) }
         }
         // The size of this window's client area, in pixels.
         var view by remember { mutableStateOf(IntSize.Zero) }

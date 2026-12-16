@@ -79,6 +79,11 @@ const (
 	TypeAppsNotice     Type = 36 // agent -> client
 	TypeAppsShape      Type = 37 // agent -> client
 	TypeAppsAction     Type = 38 // agent -> client
+	TypeAppsReady      Type = 39 // agent -> client
+	TypeAppsClipOffer  Type = 40 // client -> agent
+	TypeAppsClipGet    Type = 41 // agent -> client
+	TypeAppsClipText   Type = 42 // both
+	TypeAppsScreen     Type = 43 // client -> agent
 )
 
 // ErrUnknownType and ErrFrameTooLarge are protocol violations from a peer.
@@ -154,6 +159,8 @@ type Frame struct {
 	Title  string
 	// AppsSize: where the window's client area is inside its frame.
 	ContentX, ContentY, ContentW, ContentH int
+	// AppsSize, AppsScreen: pixels per logical pixel, in 120ths (0 = not told).
+	Scale uint16
 	// AppsShape: the popups outside the client area, in frame pixels.
 	Rects []Rect
 }

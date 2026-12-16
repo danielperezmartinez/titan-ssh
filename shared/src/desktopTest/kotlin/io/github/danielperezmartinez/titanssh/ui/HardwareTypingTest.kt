@@ -6,6 +6,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import io.github.danielperezmartinez.titanssh.terminal.AgentFrame
 import io.github.danielperezmartinez.titanssh.terminal.InputKeys
+import io.github.danielperezmartinez.titanssh.terminal.MousepadTyping
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -126,5 +127,16 @@ class HardwareTypingTest {
         assertEquals(listOf<AgentFrame>(AgentFrame.Text("ú")), t.send(down(Key.U, 'ú'.code)))
         assertNull(t.frames(down(Key.ShiftLeft, undefined)))
         assertNull(t.frames(typed('x')))
+    }
+
+    @Test
+    fun an_android_shortcut_without_a_character_takes_it_from_the_key() {
+        val t = HardwareTyping(typedEvents = false)
+        assertEquals(MousepadTyping.typed("c", InputKeys.MOD_CTRL), t.send(down(Key.C, 0, ctrl = true)))
+        assertEquals(
+            MousepadTyping.typed("z", InputKeys.MOD_CTRL or InputKeys.MOD_SHIFT),
+            t.send(down(Key.Z, 0, ctrl = true, shift = true)),
+        )
+        assertNull(t.frames(down(Key.CtrlLeft, 0, ctrl = true)))
     }
 }

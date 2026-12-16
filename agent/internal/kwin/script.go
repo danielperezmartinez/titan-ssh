@@ -38,13 +38,25 @@ func SetGeometry(ctx context.Context, bus *dbus.Conn, dir, uuid string, r Rect) 
 	if r.W <= 0 || r.H <= 0 {
 		return fmt.Errorf("kwin: bad geometry %v", r)
 	}
+	return runScript(ctx, bus, dir, geometryScript(uuid, r))
+}
+
+// SetMaximized maximizes the window with uuid, or ends it.
+func SetMaximized(ctx context.Context, bus *dbus.Conn, dir, uuid string, on bool) error {
+	id, _ := json.Marshal(uuid)
+	return runScript(ctx, bus, dir, fmt.Sprintf("const w = workspace.windowList().find(w => w.internalId.toString() === %s);\n"+
+		"if (w) { w.setMaximize(%v, %v); }\n", id, on, on))
+}
+
+// runScript runs a script once in KWin, which loads it from a file in dir.
+func runScript(ctx context.Context, bus *dbus.Conn, dir, source string) error {
 	f, err := os.CreateTemp(dir, "kwin-geometry-*.js")
 	if err != nil {
 		return err
 	}
 	path := f.Name()
 	defer os.Remove(path)
-	_, err = f.WriteString(geometryScript(uuid, r))
+	_, err = f.WriteString(source)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

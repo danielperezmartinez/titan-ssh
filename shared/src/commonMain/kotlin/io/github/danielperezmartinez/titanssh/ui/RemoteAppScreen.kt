@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -81,7 +82,8 @@ import kotlin.math.roundToInt
 /**
  * A remote app's window as a phone app of its own (ADR-0035): window [key] of
  * [tab] fills the screen, with the key bar and the system keyboard below. The
- * host's window takes this view's size, and the app's dialogs show over it.
+ * host's window takes this view's size and density, and the app's dialogs show
+ * over it.
  * Fingers act on the window itself: a tap clicks, a slide scrolls, holding is
  * the right button, holding and moving drags, and two fingers zoom and pan. A
  * mouse works as on the desktop.
@@ -138,6 +140,9 @@ fun RemoteAppScreen(
         current?.key?.let(apps::numberOf)?.let { tab.sendInput(make(it)) }
     }
 
+    /** View pixels per logical pixel of the host, which the wheel counts in. */
+    fun logicalScale(): Float = (pane()?.scale ?: 1f) * (current?.scale ?: 1f)
+
     fun pointAt(at: Offset) {
         val (x, y) = pane()?.toFrame(at.x, at.y) ?: return
         toWindow { AppsFrame.Pointer(it, x.coerceIn(0, 0xFFFF), y.coerceIn(0, 0xFFFF)) }
@@ -154,13 +159,22 @@ fun RemoteAppScreen(
 
     fun resizeHost() {
         val (w, h) = phoneWindowSize(view.width, view.height, density) ?: return
-        apps.numberOf(key)?.let { tab.sendInput(AppsFrame.Resize(it, w, h)) }
+        val number = apps.numberOf(key) ?: return
+        tab.sendInput(
+            // Drawn at the phone's density, on a screen nobody sees; an older agent only resizes it (ADR-0036).
+            if (apps.ready.value != null) AppsFrame.Screen(number, w, h, (density * AppsCodec.SCALE_UNIT).roundToInt())
+            else AppsFrame.Resize(number, w, h),
+        )
     }
 
     // Keys go to the window on show, while this app is the one in front.
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused, shown?.number) {
         if (focused) toWindow { AppsFrame.Focus(it) }
+    }
+    DisposableEffect(focused) {
+        apps.clipboard?.focus(key, focused)
+        onDispose { apps.clipboard?.focus(key, false) }
     }
     // The host's window takes this view's size: on opening, turning the phone,
     // raising the keyboard, coming back to it and reconnecting. A change made at
@@ -227,13 +241,13 @@ fun RemoteAppScreen(
                         onHold = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                         onTouch = { fling.stop() },
                         onScroll = { dx, dy ->
-                            val (x, y) = fling.wheel(dx, dy, pane()?.scale ?: 1f)
+                            val (x, y) = fling.wheel(dx, dy, logicalScale())
                             scroll(x, y)
                         },
                         onFling = { vx, vy ->
                             fling.job = scope.launch {
                                 fling.run(vx, vy) { dx, dy ->
-                                    val (x, y) = fling.wheel(dx, dy, pane()?.scale ?: 1f)
+                                    val (x, y) = fling.wheel(dx, dy, logicalScale())
                                     scroll(x, y)
                                 }
                             }
@@ -250,7 +264,11 @@ fun RemoteAppScreen(
                 val s = w.surface ?: return@Canvas
                 val p = pane() ?: return@Canvas
                 if (p.scale <= 0f) return@Canvas
-                val filter = if (p.scale < 1f) FilterQuality.Medium else FilterQuality.Low
+                val filter = when {
+                    p.scale == 1f -> FilterQuality.None
+                    p.scale < 1f -> FilterQuality.Medium
+                    else -> FilterQuality.Low
+                }
                 // Only the window and its menus: the rest of the frame is empty.
                 for (r in listOf(w.content) + w.shape) {
                     val x = p.left + r.x * p.scale
@@ -500,6 +518,13 @@ private suspend fun PointerInputScope.mouseOnWindow(
     }
 }
 
+/** The phone leaves the window [key]: on the host it goes back to its place and size (ADR-0036). */
+fun SessionTab.leaveRemoteWindow(key: Long) {
+    val apps = remoteApps ?: return
+    if (apps.ready.value == null) return
+    apps.numberOf(key)?.let { sendInput(AppsFrame.Screen(it, 0, 0, 0)) }
+}
+
 private val started = kotlin.time.TimeSource.Monotonic.markNow()
 
 /** Milliseconds on a clock that only goes forward. */
@@ -514,7 +539,7 @@ private val MOUSE_BITS = listOf(
 /** A wheel notch in the protocol's units. */
 private const val WHEEL_NOTCH = 120f
 
-/** Wheel units per host pixel of finger travel: a notch is about three lines of text. */
+/** Wheel units per logical pixel of the host of finger travel: a notch is about three lines of text. */
 private const val WHEEL_UNITS_PER_PIXEL = 2.2f
 
 /** How long the view's size rests before the host's window takes it. */

@@ -69,10 +69,13 @@ type window struct {
 
 // Conn is a connection to KWin with the three protocols bound.
 type Conn struct {
-	wl *wayland.Conn
-	wm uint32
-	sc uint32
-	fi uint32
+	wl   *wayland.Conn
+	path string // its socket
+	wm   uint32
+	sc   uint32
+	fi   uint32
+	// scVersion is the version of the screencast protocol.
+	scVersion uint32
 	// outs are the monitors, to tell where the pointer can reach.
 	outs *wayland.Outputs
 
@@ -88,7 +91,7 @@ func Dial(socket string) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Conn{wl: wl, windows: map[uint32]*window{}, changed: make(chan struct{}, 1)}
+	c := &Conn{wl: wl, path: socket, windows: map[uint32]*window{}, changed: make(chan struct{}, 1)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -104,7 +107,7 @@ func Dial(socket string) (*Conn, error) {
 	if c.wm, _, err = wl.Bind(wmG, 18, c.managerEvent); err != nil {
 		return nil, err
 	}
-	if c.sc, _, err = wl.Bind(scG, 1, func(uint16, *wayland.Message) {}); err != nil {
+	if c.sc, c.scVersion, err = wl.Bind(scG, 2, func(uint16, *wayland.Message) {}); err != nil {
 		return nil, err
 	}
 	if c.fi, _, err = wl.Bind(fiG, 6, func(uint16, *wayland.Message) {}); err != nil {
@@ -128,6 +131,12 @@ func Dial(socket string) (*Conn, error) {
 
 // Close ends the connection.
 func (c *Conn) Close() error { return c.wl.Close() }
+
+// Clipboard shares the desktop's clipboard: see wayland.NewClipboard. What
+// is copied and typed through the same connection keeps its order.
+func (c *Conn) Clipboard(limit int, want func() bool, got func(text string, whole bool)) (*wayland.Clipboard, error) {
+	return wayland.NewClipboard(c.wl, limit, want, got)
+}
 
 // Screens are the monitors' places in the desktop, in logical pixels.
 func (c *Conn) Screens() []Rect {

@@ -25,7 +25,8 @@ import (
 //	APPS_WINDOW_GONE  window u32                     the window closed
 //	APPS_SIZE         window u32, w u16, h u16,      the window's frame size, and where the window itself
 //	                  cx u16, cy u16, cw u16, ch u16 (its client area) is inside it; the rest of the frame
-//	                                                 is popups. A whole frame follows
+//	                  [scale u16 from version 4]     is popups. scale: frame pixels per logical pixel of
+//	                                                 the host, in 120ths. A whole frame follows
 //	APPS_TILE         window u32, then SCREEN_TILE   one rectangle of the window's next frame
 //	APPS_FRAME_END    window u32, seq u32            the window's frame is complete: show it
 //	APPS_ACK          window u32, seq u32            client -> agent: the window's frame seq was shown
@@ -33,7 +34,7 @@ import (
 //	                                                 window's frame; buttons and scroll then act there
 //	APPS_FOCUS        window u32                     client -> agent: activate the window; keys go to it
 //	APPS_CLOSE        window u32                     client -> agent: close the window
-//	APPS_RESIZE       window u32, w u16, h u16       client -> agent: resize the client area
+//	APPS_RESIZE       window u32, w u16, h u16       client -> agent: resize the client area, in frame pixels
 //	APPS_LAUNCH       app id (UTF-8)                 client -> agent: start the published app
 //	APPS_NOTICE       `<code> <message>`             agent -> client: something the user should know
 //	                                                 (a launch that failed), not fatal
@@ -44,16 +45,44 @@ import (
 //	                                                 the app just did to the window (its own title bar
 //	                                                 dragged, its maximize button...), for the client to do
 //	                                                 to its own window; WindowAction*
+//	APPS_READY        version u8, flags u8           agent -> client (version 4): the answer to APPS_HELLO;
+//	                                                 the client sends the frames below only after it. flags
+//	                                                 as AppsReady*
+//	APPS_CLIP_OFFER   empty                          client -> agent: the client's clipboard has new text. It
+//	                                                 becomes the host's, without the text itself
+//	APPS_CLIP_GET     empty                          agent -> client: an app of the host is pasting it
+//	APPS_CLIP_TEXT    text (UTF-8)                   client -> agent: the answer to APPS_CLIP_GET, empty if
+//	                                                 there is none to give; agent -> client: text copied in
+//	                                                 a window of a published app. At most MaxClipText
+//	APPS_SCREEN       window u32, w u16, h u16,      client -> agent: show the window on a screen of its own
+//	                  scale u16                      that nobody sees, its client area w×h logical pixels
+//	                                                 drawn at scale 120ths; w 0 puts it back where it was
 
 // AppsVersion is the remote apps protocol version this side speaks.
-const AppsVersion = 3
+const AppsVersion = 4
 
 // APPS_HELLO flags (version 2 on).
 const (
 	// AppsHover: the host's pointer follows a plain hover over the window
 	// with the focus, not only presses, drags and scrolls.
 	AppsHover uint8 = 1 << 0
+	// AppsClipboard: text goes between the two clipboards.
+	AppsClipboard uint8 = 1 << 1
 )
+
+// APPS_READY flags.
+const (
+	// AppsReadyClipboard: the host's clipboard can be shared, and the client
+	// asked for it.
+	AppsReadyClipboard uint8 = 1 << 0
+)
+
+// MaxClipText bounds the text that goes between the clipboards.
+const MaxClipText = 1024 * 1024
+
+// ScaleUnit is what APPS_SIZE and APPS_SCREEN call a scale of 1, as
+// Wayland's fractional scales.
+const ScaleUnit = 120
 
 // MaxAppsPayload bounds a frame's payload on a remote apps connection: the
 // catalog carries the apps' icons.
@@ -80,7 +109,7 @@ const (
 // Rect is a rectangle of a window's frame, in pixels.
 type Rect struct{ X, Y, W, H int }
 
-func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsAction }
+func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsScreen }
 
 func encodeApps(f Frame) []byte {
 	be := binary.BigEndian
@@ -95,8 +124,10 @@ func encodeApps(f Frame) []byte {
 			return append([]byte{f.Version, f.Quality, f.Flags}, f.Bytes...)
 		}
 		return append([]byte{f.Version, f.Quality}, f.Bytes...)
-	case TypeAppsCatalog, TypeAppsLaunch:
+	case TypeAppsCatalog, TypeAppsLaunch, TypeAppsClipText:
 		return append([]byte(nil), f.Bytes...)
+	case TypeAppsReady:
+		return []byte{f.Version, f.Flags}
 	case TypeAppsNotice:
 		return []byte(f.Reason)
 	case TypeAppsWindow:
@@ -111,6 +142,15 @@ func encodeApps(f Frame) []byte {
 	case TypeAppsSize:
 		b := win(12)
 		for i, v := range []int{f.Width, f.Height, f.ContentX, f.ContentY, f.ContentW, f.ContentH} {
+			be.PutUint16(b[4+2*i:], uint16(v))
+		}
+		if f.Scale > 0 {
+			b = be.AppendUint16(b, f.Scale)
+		}
+		return b
+	case TypeAppsScreen:
+		b := win(6)
+		for i, v := range []int{f.Width, f.Height, int(f.Scale)} {
 			be.PutUint16(b[4+2*i:], uint16(v))
 		}
 		return b
@@ -150,6 +190,7 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 		TypeAppsHello: 2, TypeAppsWindow: 11, TypeAppsWindowGone: 4, TypeAppsSize: 16,
 		TypeAppsTile: 4 + 9, TypeAppsFrameEnd: 8, TypeAppsAck: 8, TypeAppsPointer: 8,
 		TypeAppsFocus: 4, TypeAppsClose: 4, TypeAppsResize: 8, TypeAppsShape: 4, TypeAppsAction: 5,
+		TypeAppsReady: 2, TypeAppsScreen: 10,
 	}[f.Type]
 	if len(p) < need {
 		return f, io.ErrUnexpectedEOF
@@ -165,7 +206,11 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 			f.Flags, rest = rest[0], rest[1:]
 		}
 		f.Bytes = append([]byte(nil), rest...)
-	case TypeAppsCatalog, TypeAppsLaunch:
+	case TypeAppsReady:
+		f.Version, f.Flags = p[0], p[1]
+	case TypeAppsScreen:
+		f.Width, f.Height, f.Scale = int(be.Uint16(p[4:])), int(be.Uint16(p[6:])), be.Uint16(p[8:])
+	case TypeAppsCatalog, TypeAppsLaunch, TypeAppsClipText:
 		f.Bytes = append([]byte(nil), p...)
 	case TypeAppsNotice:
 		f.Reason = string(p)
@@ -181,6 +226,9 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 	case TypeAppsSize:
 		v := func(i int) int { return int(be.Uint16(p[4+2*i:])) }
 		f.Width, f.Height, f.ContentX, f.ContentY, f.ContentW, f.ContentH = v(0), v(1), v(2), v(3), v(4), v(5)
+		if len(p) >= 18 {
+			f.Scale = be.Uint16(p[16:])
+		}
 	case TypeAppsTile:
 		t, err := decodeScreen(Frame{Type: TypeScreenTile}, p[4:])
 		if err != nil {

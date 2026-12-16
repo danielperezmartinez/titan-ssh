@@ -90,6 +90,7 @@ fun SessionEditor(
     var type by remember { mutableStateOf(existing?.type ?: SessionType.TERMINAL) }
     var mousepad by remember { mutableStateOf(existing?.mousepad ?: MousepadSettings()) }
     var desktop by remember { mutableStateOf(existing?.desktop ?: DesktopSettings()) }
+    var appsClipboard by remember { mutableStateOf(existing?.apps?.clipboard ?: AppsSettings().clipboard) }
     var appsHover by remember { mutableStateOf(existing?.apps?.hover ?: AppsSettings().hover) }
     var scripts by remember { mutableStateOf(existing?.scripts ?: emptyList()) }
     var tunnels by remember { mutableStateOf(existing?.tunnels ?: emptyList()) }
@@ -156,6 +157,7 @@ fun SessionEditor(
             mousepad = mousepad, onMousepad = { mousepad = it },
             desktop = desktop, onDesktop = { desktop = it },
             appsHover = appsHover, onAppsHover = { appsHover = it },
+            appsClipboard = appsClipboard, onAppsClipboard = { appsClipboard = it },
             hostId = hostId, onHostId = { hostId = it },
             usernameOverride = usernameOverride, onUsernameOverride = { usernameOverride = it },
             portOverride = portOverride, onPortOverride = { portOverride = it },
@@ -186,6 +188,7 @@ private fun SessionForm(
     mousepad: MousepadSettings, onMousepad: (MousepadSettings) -> Unit,
     desktop: DesktopSettings, onDesktop: (DesktopSettings) -> Unit,
     appsHover: Boolean, onAppsHover: (Boolean) -> Unit,
+    appsClipboard: Boolean, onAppsClipboard: (Boolean) -> Unit,
     hostId: String?, onHostId: (String) -> Unit,
     usernameOverride: String, onUsernameOverride: (String) -> Unit,
     portOverride: String, onPortOverride: (String) -> Unit,
@@ -231,7 +234,7 @@ private fun SessionForm(
                 desktop = desktop,
                 // The apps are picked in the tab, against the destination's catalog.
                 // The published apps are chosen in the tab; only the editor's own fields change here.
-                apps = (existing?.apps ?: AppsSettings()).copy(hover = appsHover),
+                apps = (existing?.apps ?: AppsSettings()).copy(hover = appsHover, clipboard = appsClipboard),
             ),
         )
         onDone()
@@ -332,6 +335,12 @@ private fun SessionForm(
                 Caption(
                     "Solo sobre la ventana activa. Así cambia la forma del cursor y responden los efectos al pasar " +
                         "el ratón; sin esto, el ratón del destino solo se mueve al hacer clic, arrastrar o usar la rueda.",
+                )
+                Gap()
+                TitanCheck("Compartir el portapapeles", appsClipboard, onCheckedChange = onAppsClipboard)
+                Caption(
+                    "Solo texto. Lo que copias en estas apps llega a este dispositivo, y lo que copias aquí solo viaja " +
+                        "al destino cuando lo pegas en ellas. Se aplica al volver a abrir la sesión.",
                 )
                 SectionHeader("Organización")
                 GroupPicker(controller, GroupScope.SESSIONS, config.sessionGroups, groupId, onGroupId)

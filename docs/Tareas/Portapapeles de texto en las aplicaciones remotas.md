@@ -1,15 +1,15 @@
 ---
 Nombre: 'Portapapeles de texto en las aplicaciones remotas'
-Estado: 'Pendiente'
+Estado: 'En curso'
 Estado desde: 2026-12-16
-Resumen: 'Copiar texto en una app remota y pegarlo en el cliente, y al revés. Hoy el portapapeles no se comparte: lo copiado se queda en el host, y en Android la tecla Pegar solo teclea allí el texto del móvil. Es un criterio de finalización de la tarea principal. Es lo siguiente que se propone hacer.'
-Decisiones: ''
+Resumen: 'Copiar texto en una app remota y pegarlo en el cliente, y al revés. Hecho y probado en Android y en la app de escritorio de Linux contra KDE Wayland; falta subirlo y la prueba del usuario, también desde Windows.'
+Decisiones: '[[ADR-0036 Portapapeles y pantalla propia en las aplicaciones remotas]]'
 Bloqueada: []
 Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-16T08:22:13+01:00
-Última modificación: 2026-12-16T08:22:13+01:00
+Última modificación: 2026-12-16T11:00:00+01:00
 ---
 
 # Portapapeles de texto en las aplicaciones remotas
@@ -33,13 +33,12 @@ y que Ctrl+V pegue en ella lo copiado en el cliente, en escritorio y en Android.
 - [[ADR-0034 Aplicaciones remotas en modo espejo]] deja fuera lo que no sea
   texto.
 
-## Por decidir
+## Decidido
 
-- Seguridad: cuándo se envía el portapapeles del cliente al host (solo al pegar
-  o en cada cambio). Puede llevar contraseñas; respetar las marcas de contenido
-  sensible de los gestores de contraseñas. Límite de tamaño.
-- Android solo deja leer el portapapeles con la app delante.
-- Si conviene compartirlo también con el escritorio remoto.
+En [[ADR-0036 Portapapeles y pantalla propia en las aplicaciones remotas]]: el
+texto del cliente solo viaja al pegar, las marcas de los gestores de contraseñas
+se respetan y el límite es 1 MiB. Compartirlo con el escritorio remoto queda
+fuera de esta tarea.
 
 ## Criterios de finalización
 
@@ -47,9 +46,39 @@ y que Ctrl+V pegue en ella lo copiado en el cliente, en escritorio y en Android.
   Windows y desde Android, contra KDE Wayland.
 - Sin bucles entre los dos portapapeles, y nada de su contenido en los logs.
 
+## Cómo probarlo
+
+- **Dónde:** app y agente de la canary con este cambio, contra un destino con
+  KDE Plasma en Wayland. En Android y en Windows.
+- **Preparación:** una sesión de aplicaciones remotas con un editor de texto
+  publicado.
+
+1. Copiar un texto con acentos y varias líneas en otra app del cliente, entrar
+   en la ventana remota y pegar (Ctrl+V).
+2. Copiar en la ventana remota (Ctrl+C) y pegar en otra app del cliente.
+3. En el destino, copiar una contraseña desde un gestor de contraseñas
+   publicado e intentar pegarla en el cliente.
+
+**Qué debe pasar:** en 1 y 2 llega el mismo texto. En 3 no llega nada.
+**Si falla:** versión de la app, sentido en que falla y app del destino.
+
 ## Verificación
 
-<Se rellena al completar.>
+2026-12-16, contra KWin 6.8 anidado:
+
+- Android (emulador, Android 17): de otra app a KWrite y de KWrite a otra app,
+  con Ctrl+C, X y V en un teclado físico y en la barra de teclas con el teclado
+  en pantalla.
+- Escritorio en Linux: de KWrite local al remoto y al revés, con `ñ`, `€` y dos
+  líneas.
+- Tests: `RemoteClipboardTest`, `AppsFramesTest` y los de `internal/apps` en el
+  agente (sin bucles, textos largos, reconexión, nada en los registros).
+- Sin probar: la app de Windows, Klipper en marcha y un gestor de contraseñas
+  real en el destino.
+
+Al probar salió un fallo anterior: en Android, Ctrl+letra de un teclado físico
+no llegaba al destino, porque Android no da carácter a esa pulsación. Corregido
+en `HardwareTyping`, que también usa el escritorio remoto.
 
 ## Resultado
 

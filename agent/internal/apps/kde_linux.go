@@ -32,6 +32,13 @@ type KDE struct {
 	bus      *dbus.Conn
 	inj      *inject.Portal
 	done     chan struct{}
+	clip     *wayland.Clipboard
+
+	// The screen nobody sees and the windows on it (phone_linux.go).
+	screenMu sync.Mutex
+	screen   *kwin.Screen
+	screenAt screenSize
+	placed   map[string]home
 
 	catalogOnce sync.Once
 	catalog     []App
@@ -48,7 +55,7 @@ func NewKDE(s graphical.Session, stateDir, name string) (*KDE, error) {
 	if err != nil {
 		return nil, err
 	}
-	k := &KDE{sess: s, stateDir: stateDir, kw: kw, done: make(chan struct{})}
+	k := &KDE{sess: s, stateDir: stateDir, kw: kw, done: make(chan struct{}), placed: map[string]home{}}
 	ok := false
 	defer func() {
 		if !ok {
@@ -94,6 +101,7 @@ func NewKDE(s graphical.Session, stateDir, name string) (*KDE, error) {
 
 // Close ends the connections.
 func (k *KDE) Close() {
+	k.unplaceAll()
 	if k.pw != nil {
 		k.pw.Close()
 	}
@@ -111,10 +119,25 @@ func (k *KDE) Windows() []Window {
 			ID: w.UUID, AppID: w.AppID, Resource: w.Resource, Title: w.Title, Parent: w.Parent,
 			Active: w.Active(), Bare: w.Bare,
 			Minimized: w.State&kwin.StateMinimized != 0, Maximized: w.State&kwin.StateMaximized != 0,
-			Frame: Rect(w.Geometry), Client: Rect(w.Client),
+			Frame: Rect(w.Geometry), Client: Rect(w.Client), Scale: k.kw.ScaleOf(w.Geometry),
 		})
 	}
 	return out
+}
+
+func (k *KDE) ShareClipboard(limit int, want func() bool, got func(text string, whole bool)) error {
+	c, err := k.kw.Clipboard(limit, want, got)
+	if err == nil {
+		k.clip = c
+	}
+	return err
+}
+
+func (k *KDE) OfferClipboard(read func() string) error {
+	if k.clip == nil {
+		return wayland.ErrNoClipboard
+	}
+	return k.clip.Offer(read)
 }
 
 func (k *KDE) Changed() <-chan struct{} { return k.kw.Changed() }

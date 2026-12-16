@@ -43,7 +43,7 @@ type win struct {
 func main() {
 	publish := flag.String("apps", "", "app ids to publish, comma separated")
 	catalog := flag.Bool("catalog", false, "print the host's catalog (without icons) and exit")
-	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), down, up, resize:<app>,<w>,<h>, close:<app>")
+	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), down, up, resize:<app>,<w>,<h>, screen:<app>,<w>,<h>,<scale in 120ths> (w 0 puts it back), copy:<s> (into the client's clipboard), ctrl:<code>, close:<app>")
 	out := flag.String("out", ".", "directory for the PNG files")
 	quality := flag.Int("quality", 0, "0 lossless, 1..100 JPEG")
 	hover := flag.Bool("hover", true, "the host's pointer follows a plain hover")
@@ -114,7 +114,7 @@ func main() {
 	}()
 
 	apps := strings.ReplaceAll(*publish, ",", "\n")
-	var helloFlags uint8
+	helloFlags := protocol.AppsClipboard
 	if *hover {
 		helloFlags |= protocol.AppsHover
 	}
@@ -228,6 +228,17 @@ func main() {
 			send(protocol.Frame{Type: protocol.TypePointerButton, Button: protocol.ButtonLeft, Pressed: verb == "down"})
 		case "resize":
 			send(protocol.Frame{Type: protocol.TypeAppsResize, Window: target().num, Width: atoi16(args[1]), Height: atoi16(args[2])})
+		case "screen":
+			// screen:<app>,w,h,<scale in 120ths>; w 0 puts the window back.
+			send(protocol.Frame{Type: protocol.TypeAppsScreen, Window: target().num, Width: atoi16(args[1]), Height: atoi16(args[2]), Scale: uint16(atoi16(args[3]))})
+		case "copy":
+			// The client's clipboard from now on.
+			clipText = arg
+			send(protocol.Frame{Type: protocol.TypeAppsClipOffer})
+		case "ctrl":
+			code, err := strconv.Atoi(arg)
+			check(err)
+			send(protocol.Frame{Type: protocol.TypeKey, Key: uint16(code), Mods: protocol.ModCtrl, Action: protocol.ActionPress})
 		case "close":
 			send(protocol.Frame{Type: protocol.TypeAppsClose, Window: target().num})
 		default:
@@ -265,7 +276,7 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 		if w := windows[f.Window]; w != nil {
 			w.img = image.NewRGBA(image.Rect(0, 0, f.Width, f.Height))
 			w.content = protocol.Rect{X: f.ContentX, Y: f.ContentY, W: f.ContentW, H: f.ContentH}
-			logf("size %d %dx%d content=%v", f.Window, f.Width, f.Height, w.content)
+			logf("size %d %dx%d content=%v scale=%v", f.Window, f.Width, f.Height, w.content, float64(f.Scale)/protocol.ScaleUnit)
 		}
 	case protocol.TypeAppsShape:
 		if w := windows[f.Window]; w != nil {
@@ -287,10 +298,20 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 		logf("cursor %dx%d hot %d,%d %s", f.Width, f.Height, f.X, f.Y, saveCursor(f))
 	case protocol.TypeAppsAction:
 		logf("action %d %d", f.Window, f.Action)
+	case protocol.TypeAppsReady:
+		logf("ready version %d flags %d", f.Version, f.Flags)
+	case protocol.TypeAppsClipGet:
+		logf("the host pastes")
+		send(protocol.Frame{Type: protocol.TypeAppsClipText, Bytes: []byte(clipText)})
+	case protocol.TypeAppsClipText:
+		logf("copied on the host: %q", f.Bytes)
 	case protocol.TypeAppsNotice:
 		logf("notice: %s", f.Reason)
 	}
 }
+
+// clipText is the probe's clipboard (a test text), given when the host pastes.
+var clipText string
 
 // cursorDir is where the pointer's images are saved, and cursors counts them.
 var (

@@ -15,6 +15,9 @@ import kotlin.math.roundToInt
  * screen. [write] (the reader) copies the rectangle into [published]; the UI
  * thread brings the bitmaps up to date from it when it draws, so a bitmap is
  * never written while it is being drawn.
+ *
+ * Each bitmap has a column and a row of the next ones, which draw over them:
+ * enlarged, two that only touched would let the background through between them.
  */
 private class AndroidScreenSurface(override val width: Int, override val height: Int) : ScreenSurface {
     private val lock = Any()
@@ -32,9 +35,9 @@ private class AndroidScreenSurface(override val width: Int, override val height:
     private val tiles = Array(cols * rows) { i ->
         val tx = i % cols * TILE
         val ty = i / cols * TILE
-        Bitmap.createBitmap(minOf(TILE, width - tx), minOf(TILE, height - ty), Bitmap.Config.ARGB_8888)
+        Bitmap.createBitmap(minOf(TILE + OVERLAP, width - tx), minOf(TILE + OVERLAP, height - ty), Bitmap.Config.ARGB_8888)
     }
-    private val paint = Paint()
+    private val paint = Paint().apply { isAntiAlias = false }
 
     override fun write(pixels: IntArray, x: Int, y: Int, w: Int, h: Int) {
         synchronized(lock) {
@@ -56,8 +59,8 @@ private class AndroidScreenSurface(override val width: Int, override val height:
     private fun catchUp() {
         synchronized(lock) {
             if (x1 <= x0 || y1 <= y0) return
-            for (row in y0 / TILE..(y1 - 1) / TILE) {
-                for (col in x0 / TILE..(x1 - 1) / TILE) {
+            for (row in (y0 - OVERLAP).coerceAtLeast(0) / TILE..(y1 - 1) / TILE) {
+                for (col in (x0 - OVERLAP).coerceAtLeast(0) / TILE..(x1 - 1) / TILE) {
                     val tx = col * TILE
                     val ty = row * TILE
                     val bmp = tiles[row * cols + col]
@@ -90,6 +93,7 @@ private class AndroidScreenSurface(override val width: Int, override val height:
 
     private companion object {
         const val TILE = 256
+        const val OVERLAP = 1
     }
 }
 

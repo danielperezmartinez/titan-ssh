@@ -52,6 +52,8 @@ data class RemoteAppWindow(
     /** Counts the frames shown, so the UI redraws on each one. */
     val frame: Long = 0,
     val stale: Boolean = false,
+    /** Pixels of the frame per logical pixel of the host. */
+    val scale: Float = 1f,
 )
 
 /**
@@ -71,7 +73,11 @@ data class RemoteWindowAction(val key: Long, val action: Int)
  *
  * Driven by one reader; the flows are safe to collect from anywhere.
  */
-class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurface) {
+class RemoteApps(
+    /** The clipboard shared with the host, null if the session does not share it. */
+    val clipboard: RemoteClipboard? = null,
+    private val newSurface: (width: Int, height: Int) -> ScreenSurface,
+) {
     private val _windows = MutableStateFlow<List<RemoteAppWindow>>(emptyList())
 
     /** The open windows, in the order they appeared. */
@@ -86,6 +92,11 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
 
     /** The agent's last notice (`<code> <message>`), e.g. a launch that failed. */
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    private val _ready = MutableStateFlow<AppsFrame.Ready?>(null)
+
+    /** What the agent of this connection said it can do; null before, and with an agent older than version 4. */
+    val ready: StateFlow<AppsFrame.Ready?> = _ready.asStateFlow()
 
     private val _cursor = MutableStateFlow<RemotePointer?>(null)
 
@@ -111,6 +122,8 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
 
     /** A new connection starts: every window is from before it until announced again. */
     fun connectionStarted() {
+        _ready.value = null
+        clipboard?.connecting()
         _windows.update { list -> list.map { it.copy(number = 0, stale = true) } }
     }
 
@@ -126,6 +139,11 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
     fun clear() {
         pixels.clear()
         _windows.value = emptyList()
+    }
+
+    /** Shows [text] as a notice. */
+    internal fun notify(text: String) {
+        _notice.value = text
     }
 
     /** Takes away the shown notice. */
@@ -151,6 +169,11 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
         when (frame) {
             is AppsFrame.Catalog -> _catalog.value = parseCatalog(frame.json)
             is AppsFrame.Notice -> _notice.value = frame.text
+            is AppsFrame.Ready -> {
+                _ready.value = frame
+                clipboard?.receive(frame)
+            }
+            is AppsFrame.ClipGet, is AppsFrame.ClipText -> clipboard?.receive(frame)
             is AgentFrame.CursorShape -> cursorShape(frame)
             is AppsFrame.Window -> window(frame)
             is AppsFrame.WindowGone -> {
@@ -241,10 +264,12 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
             pixels[key] = Pixels(f.width, f.height, surface)
         }
         // The new size shows with the whole frame that follows.
-        pendingSize[key] = Triple(f.width, f.height, content)
+        pendingSize[key] = NewSize(f.width, f.height, content, if (f.scale > 0) f.scale / AppsCodec.SCALE_UNIT.toFloat() else 1f)
     }
 
-    private val pendingSize = HashMap<Long, Triple<Int, Int, AppsRect>>()
+    private class NewSize(val width: Int, val height: Int, val content: AppsRect, val scale: Float)
+
+    private val pendingSize = HashMap<Long, NewSize>()
 
     private fun flush(key: Long) {
         val px = pixels[key] ?: return
@@ -261,7 +286,7 @@ class RemoteApps(private val newSurface: (width: Int, height: Int) -> ScreenSurf
             list.map {
                 if (it.key != key) return@map it
                 var w = it.copy(surface = px.surface, frame = it.frame + 1)
-                if (size != null) w = w.copy(frameWidth = size.first, frameHeight = size.second, content = size.third)
+                if (size != null) w = w.copy(frameWidth = size.width, frameHeight = size.height, content = size.content, scale = size.scale)
                 if (shape != null) w = w.copy(shape = shape)
                 w
             }

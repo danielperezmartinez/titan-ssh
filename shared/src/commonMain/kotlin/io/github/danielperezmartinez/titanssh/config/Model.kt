@@ -354,6 +354,12 @@ data class AppsSettings(
      * then answer as it moves. Off, it moves only to press, drag and scroll.
      */
     val hover: Boolean = true,
+    /**
+     * Whether text goes between this device's clipboard and the host's
+     * (ADR-0036): what is copied in the session's windows comes here, and what
+     * is copied here goes only when it is pasted in them.
+     */
+    val clipboard: Boolean = true,
 )
 
 /** How sharp a remote desktop's image is against the bandwidth it takes (ADR-0029). */

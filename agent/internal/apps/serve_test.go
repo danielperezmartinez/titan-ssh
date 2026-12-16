@@ -316,7 +316,7 @@ func TestPopupsOutsideTheWindow(t *testing.T) {
 			}
 		}
 	}
-	got := popups(px, w, h, win)
+	got := popups(px, w, h, win, 1)
 	if len(got) != 1 || got[0] != (Rect{80, 16, 96, 96}) {
 		t.Errorf("popups = %v", got)
 	}
@@ -327,7 +327,7 @@ func TestPopupsOutsideTheWindow(t *testing.T) {
 			px[i] = 0xff000000
 		}
 	}
-	if got := popups(px, w, h, win); len(got) != 1 || got[0] != (Rect{80, 16, 96, 96}) {
+	if got := popups(px, w, h, win, 1); len(got) != 1 || got[0] != (Rect{80, 16, 96, 96}) {
 		t.Errorf("popups without alpha = %v", got)
 	}
 	// The window's one-pixel outline just outside its geometry is not a
@@ -338,10 +338,10 @@ func TestPopupsOutsideTheWindow(t *testing.T) {
 	for x := 0; x < 101; x++ {
 		px[50*w+x] = 0xff535659
 	}
-	if got := popups(px, w, h, win); len(got) != 1 || got[0] != (Rect{80, 16, 96, 96}) {
+	if got := popups(px, w, h, win, 1); len(got) != 1 || got[0] != (Rect{80, 16, 96, 96}) {
 		t.Errorf("popups with the outline = %v", got)
 	}
-	if popups(px[:100*50], 100, 50, win) != nil {
+	if popups(px[:100*50], 100, 50, win, 1) != nil {
 		t.Error("a frame of the window's size has no popups outside")
 	}
 }

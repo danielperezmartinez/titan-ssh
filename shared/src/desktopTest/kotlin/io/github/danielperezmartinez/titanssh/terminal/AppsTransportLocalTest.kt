@@ -84,7 +84,7 @@ class AppsTransportLocalTest {
         val stateDir = Files.createTempDirectory("titan-apps-", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))).toFile()
         val session = LocalSession(bin, stateDir)
         val launch = AgentLaunch(bin.path, RemoteShell.POSIX)
-        val apps = RemoteApps(::Surface)
+        val apps = RemoteApps(newSurface = ::Surface)
         fun konsoles() = apps.windows.value.filter { it.appId == "org.kde.konsole" }
 
         var stuck = false
@@ -97,7 +97,7 @@ class AppsTransportLocalTest {
         }.apply { isDaemon = true; start() }
         try {
         runBlocking {
-            val t1 = AppsTransport(session, launch, apps, ScreenCodec.QUALITY_AUTO, listOf("org.kde.konsole"), hover = false) {}
+            val t1 = AppsTransport(session, launch, apps, ScreenCodec.QUALITY_AUTO, listOf("org.kde.konsole"), hover = false, clipboard = false) {}
             val j1 = launch { t1.run() }
             withTimeout(15_000) { while (apps.catalog.value == null) delay(20) }
             val catalog = apps.catalog.value!!
@@ -126,7 +126,7 @@ class AppsTransportLocalTest {
             t1.close()
             j1.join()
             var ready = false
-            val t2 = AppsTransport(session, launch, apps, ScreenCodec.QUALITY_AUTO, listOf("org.kde.konsole"), hover = false) { ready = true }
+            val t2 = AppsTransport(session, launch, apps, ScreenCodec.QUALITY_AUTO, listOf("org.kde.konsole"), hover = false, clipboard = false) { ready = true }
             val j2 = launch { t2.run() }
             withTimeout(15_000) { while (!ready) delay(20) }
             println("[integration] second connection")

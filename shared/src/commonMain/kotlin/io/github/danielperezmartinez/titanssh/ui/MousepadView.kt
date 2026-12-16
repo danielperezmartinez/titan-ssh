@@ -882,6 +882,11 @@ internal class HardwareTyping(private val typedEvents: Boolean = !isAndroidRunti
         // Some platforms report Ctrl+letter as its control character (Ctrl+C = 3).
         if (event.isCtrlPressed && codePoint in 1..26) codePoint += 'a'.code - 1
         if (!typedEvents) {
+            // Android gives no character for a letter or digit with Ctrl or Win held.
+            if (codePoint == 0 && mods != 0) {
+                codePoint = SHORTCUT_KEYS[event.key]?.code ?: return null
+                if (event.isShiftPressed) mods = mods or InputKeys.MOD_SHIFT
+            }
             if (!isText(codePoint)) return null
             return MousepadTyping.typed(text(codePoint), mods)
         }
@@ -975,6 +980,18 @@ private fun StringBuilder.appendCodePointCompat(codePoint: Int) {
         append((0xDC00 + (v and 0x3FF)).toChar())
     }
 }
+
+/** The character of each key that makes a shortcut, whatever is held with it. */
+private val SHORTCUT_KEYS: Map<Key, Char> = mapOf(
+    Key.A to 'a', Key.B to 'b', Key.C to 'c', Key.D to 'd', Key.E to 'e',
+    Key.F to 'f', Key.G to 'g', Key.H to 'h', Key.I to 'i', Key.J to 'j',
+    Key.K to 'k', Key.L to 'l', Key.M to 'm', Key.N to 'n', Key.O to 'o',
+    Key.P to 'p', Key.Q to 'q', Key.R to 'r', Key.S to 's', Key.T to 't',
+    Key.U to 'u', Key.V to 'v', Key.W to 'w', Key.X to 'x', Key.Y to 'y',
+    Key.Z to 'z', Key.Zero to '0', Key.One to '1', Key.Two to '2', Key.Three to '3',
+    Key.Four to '4', Key.Five to '5', Key.Six to '6', Key.Seven to '7', Key.Eight to '8',
+    Key.Nine to '9',
+)
 
 private val HARDWARE_KEYS: Map<Key, Int> = mapOf(
     Key.Enter to InputKeys.ENTER,
