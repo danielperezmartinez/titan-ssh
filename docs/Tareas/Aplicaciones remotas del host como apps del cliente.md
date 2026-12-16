@@ -1,17 +1,19 @@
 ---
 Nombre: 'Aplicaciones remotas del host como apps del cliente'
-Estado: 'Por probar'
-Estado desde: 2026-12-15
+Estado: 'Pendiente'
+Estado desde: 2026-12-16
 Resumen: 'Nuevo tipo de sesión «aplicación remota» (modo seamless o rootless, como RemoteApp o Xpra): en lugar del escritorio entero, el cliente enseña solo las ventanas de las apps del host que el usuario elige, cada una como una ventana normal del cliente con su título, su icono y su entrada en la barra de tareas, aunque el programa corre en el host. Primer modo, «espejo»: la misma instancia que está abierta en el escritorio del host, usable desde los dos sitios a la vez. Se empieza con host KDE Plasma en Wayland y cliente de escritorio en Windows.'
 Decisiones: 'El 2026-12-13 el usuario decide: es un tipo de sesión nuevo, no un plugin; el objetivo es genérico (cualquier app), y las apps de prueba son solo eso; el usuario elige qué apps se publican (no se listan todas las del host); quiere usar la misma instancia que en el escritorio del host desde los dos sitios a la vez, y confirma empezar por el modo espejo y dejar el modo aislado (la app en una pantalla invisible del agente) para después como opción por app; primer host KDE Wayland y primer cliente el escritorio en Windows. Apps de prueba por ahora: Obsidian y Konsole; titan-agent (app hermana en desarrollo) solo si no exige preparar nada especial. Diseño en [[ADR-0034 Aplicaciones remotas en modo espejo]], aceptada el 2026-12-15.'
 Bloqueada:
   - '[[Forma del cursor en las aplicaciones remotas]]'
   - '[[Ventanas de apps remotas sin el marco del cliente]]'
-Prueba: 'Desde la canary de Windows, las dos subtareas (cursor y ventanas sin marco) y los pasos pendientes: acentos y AltGr, rueda, redimensionar, menús y microcortes'
+  - '[[Prueba de las aplicaciones remotas desde Windows]]'
+  - '[[Portapapeles de texto en las aplicaciones remotas]]'
+Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-15T23:45:00+01:00
+Última modificación: 2026-12-16T08:22:13+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -237,7 +239,31 @@ Konsole y Obsidian y apunta tres cosas:
 
 ### Android
 
-Tiene su propia tarea: [[Aplicaciones remotas en Android]].
+Hecho y probado por el usuario: [[Aplicaciones remotas en Android]].
+
+### Lo que queda, 2026-12-16
+
+Para cerrar esta tarea:
+
+- [[Forma del cursor en las aplicaciones remotas]],
+  [[Ventanas de apps remotas sin el marco del cliente]] y
+  [[Prueba de las aplicaciones remotas desde Windows]]: solo falta la prueba del
+  usuario.
+- [[Portapapeles de texto en las aplicaciones remotas]]: lo siguiente que se
+  propone desarrollar.
+
+Mejoras aparte:
+
+- [[Publicar a mano una app remota]]
+- [[Nitidez y escalado HiDPI en las aplicaciones remotas]]
+
+Ideas sin priorizar:
+
+- [[Devolver su tamaño a la ventana del host al dejar el móvil]]
+- [[Accesos directos de escritorio a las apps remotas]]
+- [[Modo aislado de las aplicaciones remotas]]
+- [[Aplicaciones remotas en otros hosts además de KDE Wayland]]
+- [[Sonido de las aplicaciones remotas]]
 
 ## Cómo probarlo
 
