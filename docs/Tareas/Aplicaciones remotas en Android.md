@@ -1,15 +1,15 @@
 ---
 Nombre: 'Aplicaciones remotas en Android'
-Estado: 'Por probar'
+Estado: 'Hecha'
 Estado desde: 2026-12-16
 Resumen: 'Usar desde el móvil las apps del host de una sesión de aplicaciones remotas: cada ventana es una pantalla propia de Android, con su nombre y su icono en recientes, y cada app publicada puede tener un acceso directo en el launcher. La ventana del host toma el tamaño del móvil mientras se usa desde él.'
 Decisiones: 'El 2026-12-15 el usuario decide: las ventanas son «apps» de Android desde el principio (entrada propia en recientes y accesos directos), no una vista dentro de la pestaña; la ventana del host se ajusta siempre al tamaño del móvil. Diseño en [[ADR-0035 Aplicaciones remotas en Android como actividades]].'
 Bloqueada: []
-Prueba: 'Abrir Obsidian y Konsole de un PC real desde la canary del móvil: gestos, zoom, teclado, recientes y acceso directo'
+Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-15T23:50:00+01:00
-Última modificación: 2026-12-16T00:45:00+01:00
+Última modificación: 2026-12-16T08:17:12+01:00
 ---
 
 # Aplicaciones remotas en Android
@@ -92,6 +92,9 @@ del agente detrás de un sshd desechable:
 
 Sin probar: el zoom con dos dedos en pantalla (solo su geometría, con tests),
 Obsidian, el ratón y el teclado físicos, la APK con R8 en marcha y un host real.
+
+Prueba del usuario en su móvil con la canary, 2026-12-16: «parece que funciona todo».
+No detalló los pasos uno a uno.
 
 ## Resultado
 
