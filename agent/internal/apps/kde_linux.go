@@ -31,6 +31,7 @@ type KDE struct {
 	pw       *pipewire.Conn
 	bus      *dbus.Conn
 	inj      *inject.Portal
+	wheel    *kwin.Wheel
 	done     chan struct{}
 	clip     *wayland.Clipboard
 
@@ -82,7 +83,7 @@ func NewKDE(s graphical.Session, stateDir, name string) (*KDE, error) {
 		return nil, err
 	}
 	if s.DBusAddress != "" {
-		// Without the session bus only resizing is lost.
+		// Without the session bus resizing is lost, and the wheel's notches.
 		k.bus, _ = dbus.Dial(s.DBusAddress)
 	}
 	in := kw.Input()
@@ -90,6 +91,12 @@ func NewKDE(s graphical.Session, stateDir, name string) (*KDE, error) {
 		return 0, float64(x), float64(y), true
 	}, 1)
 	k.inj.SmoothScroll = in.SmoothScroll
+	if k.bus != nil {
+		if w, err := kwin.OpenWheel(k.bus, name); err == nil {
+			k.wheel = w
+			k.inj.Wheel = w.Scroll
+		}
+	}
 	go func() {
 		select {
 		case <-kw.Done():
@@ -111,6 +118,9 @@ func (k *KDE) Close() {
 	k.screenMu.Unlock()
 	if k.pw != nil {
 		k.pw.Close()
+	}
+	if k.wheel != nil {
+		k.wheel.Close()
 	}
 	if k.bus != nil {
 		k.bus.Close()

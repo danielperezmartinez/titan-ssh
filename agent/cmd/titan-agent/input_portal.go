@@ -13,6 +13,7 @@ import (
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/dbus"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/graphical"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/portal"
 )
 
@@ -76,6 +77,10 @@ func portalInputWay(stateDir string) func(graphical.Session) error {
 		inj := inject.NewPortal(sess, noScreen, 1)
 		if s.Family() == graphical.FamilyKDE {
 			inj.SmoothScroll = sess.PointerAxis
+			if w, err := kwin.OpenWheel(bus, appName()); err == nil {
+				defer w.Close()
+				inj.Wheel = w.Scroll
+			}
 		}
 		inj.LayoutKeysyms = s.Family() == graphical.FamilyGNOME
 		var mu sync.Mutex

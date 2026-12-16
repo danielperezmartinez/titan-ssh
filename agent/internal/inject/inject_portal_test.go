@@ -3,6 +3,7 @@
 package inject
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -62,6 +63,33 @@ func TestPortalInjector(t *testing.T) {
 	}
 	if !reflect.DeepEqual(dev.calls, want) {
 		t.Fatalf("calls:\n%v\nwant:\n%v", dev.calls, want)
+	}
+}
+
+// The wheel goes with its notches while it works, and the other way when not.
+func TestPortalWheel(t *testing.T) {
+	var wheel, smooth [][2]float64
+	var broken error
+	p := NewPortal(nil, nil, 1)
+	p.Wheel = func(dx, dy int) error {
+		if broken == nil {
+			wheel = append(wheel, [2]float64{float64(dx), float64(dy)})
+		}
+		return broken
+	}
+	p.SmoothScroll = func(dx, dy float64) error {
+		smooth = append(smooth, [2]float64{dx, dy})
+		return nil
+	}
+	_ = p.Scroll(0, 30)
+	_ = p.Scroll(0, 0)
+	broken = errors.New("gone")
+	_ = p.Scroll(-120, 0)
+	if len(wheel) != 1 || wheel[0] != [2]float64{0, 30} {
+		t.Errorf("wheel %v", wheel)
+	}
+	if len(smooth) != 1 || smooth[0] != [2]float64{-10, 0} {
+		t.Errorf("smooth %v", smooth)
 	}
 }
 

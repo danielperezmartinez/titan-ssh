@@ -43,7 +43,7 @@ type win struct {
 func main() {
 	publish := flag.String("apps", "", "app ids to publish, comma separated")
 	catalog := flag.Bool("catalog", false, "print the host's catalog (without icons) and exit")
-	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), down, up, resize:<app>,<w>,<h>, screen:<app>,<w>,<h>,<scale in 120ths> (w 0 puts it back), copy:<s> (into the client's clipboard), ctrl:<code>, chord:<code>,<modifiers>, hide:<w>,<h>,<flags>,<app>... , close:<app>")
+	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), scroll:<app>,<x>,<y>,<120ths of a notch, > 0 up>, down, up, resize:<app>,<w>,<h>, screen:<app>,<w>,<h>,<scale in 120ths> (w 0 puts it back), copy:<s> (into the client's clipboard), ctrl:<code>, chord:<code>,<modifiers>, hide:<w>,<h>,<flags>,<app>... , close:<app>")
 	out := flag.String("out", ".", "directory for the PNG files")
 	quality := flag.Int("quality", 0, "0 lossless, 1..100 JPEG")
 	hover := flag.Bool("hover", true, "the host's pointer follows a plain hover")
@@ -224,6 +224,12 @@ func main() {
 			send(protocol.Frame{Type: protocol.TypePointerButton, Button: button, Pressed: false})
 		case "move":
 			send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: target().num, X: atoi16(args[1]), Y: atoi16(args[2])})
+		case "scroll":
+			// scroll:<app>,<x>,<y>,<120ths of a notch> (> 0 up)
+			dy, err := strconv.ParseInt(args[3], 10, 16)
+			check(err)
+			send(protocol.Frame{Type: protocol.TypeAppsPointer, Window: target().num, X: atoi16(args[1]), Y: atoi16(args[2])})
+			send(protocol.Frame{Type: protocol.TypeScroll, DY: int16(dy)})
 		case "down", "up":
 			send(protocol.Frame{Type: protocol.TypePointerButton, Button: protocol.ButtonLeft, Pressed: verb == "down"})
 		case "resize":

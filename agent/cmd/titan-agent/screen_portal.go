@@ -16,6 +16,7 @@ import (
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/dbus"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/graphical"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/pipewire"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/portal"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
@@ -95,6 +96,7 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 		embedded bool
 		fd       int
 		smooth   func(dx, dy float64) error
+		wheel    func(dx, dy int) error
 	)
 	if s.Family() == graphical.FamilyGNOME && gnomeUnattended() {
 		// GNOME with the unattended access: Mutter's own API, no dialog.
@@ -130,6 +132,10 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 		streams, dev, embedded = sess.Streams, sess, sess.CursorMode != portal.CursorMetadata
 		if s.Family() == graphical.FamilyKDE {
 			smooth = sess.PointerAxis
+			if w, err := kwin.OpenWheel(bus, appName()); err == nil {
+				closers = append(closers, w.Close)
+				wheel = w.Scroll
+			}
 		}
 		if fd, err = sess.OpenPipeWireRemote(ctx); err != nil {
 			return nil, withCode(codeScreenCapture, err)
@@ -180,6 +186,7 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	var mu sync.Mutex
 	inj := inject.NewPortal(dev, locate, parts[0].scale)
 	inj.SmoothScroll = smooth
+	inj.Wheel = wheel
 	inj.LayoutKeysyms = s.Family() == graphical.FamilyGNOME
 	ok = true
 	return &screenSource{

@@ -34,6 +34,10 @@ type Portal struct {
 	// logical pixels.
 	scale            float64
 	scrollX, scrollY int
+	// Wheel, when set, turns the wheel in 1/120 of a notch (dy > 0 up, dx > 0
+	// right) with its notches, as a real one (KDE, kwin.Wheel). When it fails
+	// the scroll goes the ways below.
+	Wheel func(dx, dy int) error
 	// SmoothScroll, when set, takes the scroll as it comes, fractions of a
 	// notch included, in smoothUnitsPerNotch (dy > 0 up, dx > 0 right).
 	// KDE needs it: its portal hands discrete steps to KWin as an axis value
@@ -87,6 +91,9 @@ func (p *Portal) Button(button uint8, down bool) error {
 // Scroll scrolls whole notches (dy > 0 up, dx > 0 right), keeping the
 // remainder for the next call.
 func (p *Portal) Scroll(dx, dy int) error {
+	if p.Wheel != nil && (dx != 0 || dy != 0) && p.Wheel(dx, dy) == nil {
+		return nil
+	}
 	if p.SmoothScroll != nil {
 		if dx == 0 && dy == 0 {
 			return nil
