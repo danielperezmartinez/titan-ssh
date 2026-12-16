@@ -1,15 +1,15 @@
 ---
 Nombre: 'Ocultar en el destino las apps remotas usadas desde el escritorio'
-Estado: 'En curso'
+Estado: 'Por probar'
 Estado desde: 2026-12-16
-Resumen: 'Que usar una app remota desde la app de escritorio no la ponga en primer plano en el monitor del destino, y poder elegir si se ve allí o no, desde el cliente y delante del destino. Hecho y probado en el banco; falta llevarlo a main y la prueba del usuario.'
+Resumen: 'Que usar una app remota desde la app de escritorio no la ponga en primer plano en el monitor del destino, y poder elegir si se ve allí o no, desde el cliente y delante del destino. Hecho y probado en el banco; falta la prueba del usuario.'
 Decisiones: 'Selector por app, oculta por defecto, y atajo global en el destino: [[ADR-0037 Ocultar en el destino las aplicaciones remotas del escritorio]].'
 Bloqueada: []
-Prueba: ''
+Prueba: 'Usar una app remota desde el escritorio sin que salga en el monitor del destino, y traerla con Ctrl+Alt+Mayús+H delante de él'
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-16T18:23:54+01:00
-Última modificación: 2026-12-16T18:23:54+01:00
+Última modificación: 2026-12-16T22:42:35+01:00
 ---
 
 # Ocultar en el destino las apps remotas usadas desde el escritorio
@@ -30,8 +30,8 @@ sin perder el modo espejo.
 
 ## Cómo probarlo
 
-- **Dónde:** app de escritorio y agente de la canary con este cambio, contra un
-  destino con KDE Plasma en Wayland.
+- **Dónde:** app de escritorio y agente de la canary desde el commit `11f1feb`, contra
+  un destino con KDE Plasma en Wayland.
 - **Preparación:** una sesión de aplicaciones remotas con dos apps publicadas y
   abiertas en el destino.
 
