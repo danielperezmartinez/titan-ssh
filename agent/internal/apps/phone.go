@@ -1,5 +1,7 @@
 package apps
 
+import "github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
+
 // A phone shows a window at several pixels per logical pixel. Enlarging the
 // image of a window drawn for the host's monitor blurs it, so the window goes
 // to a screen of the phone's size and scale that nobody sees (ADR-0036), where
@@ -21,6 +23,9 @@ type screenOrder struct {
 	id    string
 	w, h  int
 	scale float64
+	// hide sends it to a screen of at least w×h pixels, as it is; evict
+	// brings it out of there, if it is there (hide.go).
+	hide, evict bool
 }
 
 const maxScreenScale = 5
@@ -45,6 +50,20 @@ func (s *server) placeWindows() {
 			return
 		}
 		switch {
+		case o.hide || o.evict:
+			h, can := s.b.(Hider)
+			if !can {
+				continue
+			}
+			if o.evict {
+				if err := h.Evict(o.id); err != nil {
+					debugf("apps: window off the hidden screen: %v", err)
+				}
+			} else if err := h.Hide(o.id, o.w, o.h); err != nil {
+				debugf("apps: hide window: %v", err)
+				_ = s.out.emit(protocol.Frame{Type: protocol.TypeAppsNotice, Reason: NoticeHideFailed + " " + err.Error()})
+			}
+			continue
 		case o.w <= 0 || o.h <= 0:
 			if ok {
 				if err := b.Unplace(o.id); err != nil {

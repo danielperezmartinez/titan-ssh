@@ -137,8 +137,9 @@ func Serve(conn io.ReadWriter, b Backend, opt Options) error {
 		b: b, opt: opt.withDefaults(),
 		out:     &writer{w: bufio.NewWriterSize(conn, 64*1024)},
 		windows: map[string]*served{}, byNum: map[uint32]*served{},
-		screens: make(chan screenOrder, 64),
-		hello:   make(chan struct{}), done: make(chan struct{}), writeErr: make(chan error, 1),
+		screens: make(chan screenOrder, 64), resync: make(chan struct{}, 1),
+		strays: map[string]time.Time{},
+		hello:  make(chan struct{}), done: make(chan struct{}), writeErr: make(chan error, 1),
 	}
 	s.input = inject.NewHandler(b.Input(), &s.inputMu)
 	defer s.input.Release()
@@ -168,6 +169,7 @@ func Serve(conn io.ReadWriter, b Backend, opt Options) error {
 		case err := <-s.writeErr:
 			return err
 		case <-b.Changed():
+		case <-s.resync:
 		case <-tick.C:
 		}
 	}
@@ -194,6 +196,11 @@ type server struct {
 	clip clipboard
 	// Windows for a screen of their own, in order (phone.go).
 	screens chan screenOrder
+	// What the client hides from the host's monitors (hide.go).
+	hide   hiding
+	resync chan struct{} // asks for a sync
+	// The windows of other apps, and when each appeared; only sync uses it.
+	strays map[string]time.Time
 
 	inputMu sync.Mutex
 	input   *inject.Handler
@@ -225,9 +232,11 @@ type served struct {
 	id   string   // the backend's
 	win  Window   // under mu, and only sync writes it
 	bare bareness // under server.mu
-	stop chan struct{}
-	wake chan struct{}
-	done chan struct{}
+	// hidden: it was sent to the screen nobody sees. Under server.mu.
+	hidden bool
+	stop   chan struct{}
+	wake   chan struct{}
+	done   chan struct{}
 
 	mu     sync.Mutex
 	acked  uint32
@@ -278,11 +287,28 @@ func (s *server) matches(w Window) bool {
 func (s *server) sync() error {
 	current := map[string]Window{}
 	s.mu.Lock()
+	var orders []screenOrder
+	others := map[string]time.Time{}
 	for _, w := range s.b.Windows() {
-		if s.matches(w) && w.Frame.W > 0 && w.Frame.H > 0 {
+		if w.Frame.W <= 0 || w.Frame.H <= 0 {
+			continue
+		}
+		if s.matches(w) {
 			current[w.ID] = w
+			continue
+		}
+		// The client does not show it, so it must not open where nobody sees it.
+		since, known := s.strays[w.ID]
+		if !known {
+			since = time.Now()
+		}
+		others[w.ID] = since
+		// A new window is told before it is in its place.
+		if time.Since(since) < straySettle {
+			orders = append(orders, screenOrder{id: w.ID, evict: true})
 		}
 	}
+	s.strays = others
 	var gone []*served
 	for id, sv := range s.windows {
 		if _, ok := current[id]; !ok {
@@ -329,6 +355,7 @@ func (s *server) sync() error {
 		}
 	}
 	version := s.version
+	orders = append(orders, s.hideOrders()...)
 	s.mu.Unlock()
 
 	if version >= 3 {
@@ -342,6 +369,9 @@ func (s *server) sync() error {
 		announce = append(announce, protocol.Frame{Type: protocol.TypeAppsWindowGone, Window: sv.num})
 		s.order(screenOrder{id: sv.id})
 	}
+	for _, o := range orders {
+		s.order(o)
+	}
 	if len(announce) > 0 {
 		if err := s.out.emit(announce...); err != nil {
 			return err
@@ -352,6 +382,9 @@ func (s *server) sync() error {
 	}
 	return nil
 }
+
+// straySettle is how long a new window may take to be in its place.
+const straySettle = 2 * time.Second
 
 // windowFrame is the APPS_WINDOW of sv. Called under s.mu.
 func (s *server) windowFrame(sv *served) protocol.Frame {
@@ -798,6 +831,8 @@ func (s *server) handle(f protocol.Frame) {
 		if sv := s.window(f.Window); sv != nil {
 			s.order(screenOrder{id: sv.id, w: f.Width, h: f.Height, scale: float64(f.Scale) / protocol.ScaleUnit})
 		}
+	case protocol.TypeAppsHide:
+		s.onHide(f)
 	case protocol.TypeAppsClipOffer:
 		s.offerClip()
 	case protocol.TypeAppsClipText:
@@ -828,14 +863,7 @@ func (s *server) onHello(f protocol.Frame) {
 		if id == "" {
 			continue
 		}
-		app := App{ID: id}
-		for _, a := range catalog {
-			if a.ID == id {
-				app = a
-				break
-			}
-		}
-		published = append(published, app)
+		published = append(published, findApp(catalog, id))
 	}
 	s.mu.Lock()
 	s.published = published

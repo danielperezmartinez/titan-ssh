@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
@@ -21,16 +22,23 @@ func (s screenSize) fits(w, h int, scale float64) bool {
 	return s.w == w && s.h >= h && s.scale == scale
 }
 
-// home is where a placed window was.
+// home is where a placed window was; empty for one that opened on the screen.
 type home struct {
 	at        kwin.Rect
 	maximized bool
+	moved     time.Time // when it was taken from there
 }
 
+// movedSettle is how long KWin may take to report a moved window in place.
+const movedSettle = time.Second
+
 // screenNames are the names of the screen nobody sees. KWin remembers each
-// one, so they are always the same two: a new size needs a new screen while
-// the old one still has the windows.
-var screenNames = [2]string{"titan-ssh-1", "titan-ssh-2"}
+// one, so they are always the same few: a new size needs a new screen while
+// the old one still has the windows, and a phone and a computer may be
+// connected at once.
+var screenNames = [4]string{screenPrefix + "1", screenPrefix + "2", screenPrefix + "3", screenPrefix + "4"}
+
+const screenPrefix = "titan-ssh-"
 
 const placeTimeout = 6 * time.Second
 
@@ -47,7 +55,7 @@ func (k *KDE) Place(id string, w, h int, scale float64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), placeTimeout)
 	defer cancel()
 	if _, ok := k.placed[id]; !ok {
-		k.placed[id] = home{at: win.Geometry, maximized: win.State&kwin.StateMaximized != 0}
+		k.placed[id] = home{at: win.Geometry, maximized: win.State&kwin.StateMaximized != 0, moved: time.Now()}
 	}
 	if k.screen == nil || !k.screenAt.fits(w, h, scale) {
 		if err := k.newScreen(ctx, screenSize{w, h, scale}); err != nil {
@@ -77,6 +85,7 @@ func (k *KDE) newScreen(ctx context.Context, s screenSize) error {
 	if name == "" {
 		return errors.New("other sessions have their screens here already")
 	}
+	before := k.kw.Windows()
 	screen, err := k.kw.AddScreen(ctx, name, s.w, s.h, s.scale)
 	if err != nil {
 		return err
@@ -85,16 +94,45 @@ func (k *KDE) newScreen(ctx context.Context, s screenSize) error {
 	old := k.screen
 	k.screen, k.screenAt = screen, s
 	if old == nil {
+		k.settle(ctx, before, nil)
 		return nil
 	}
 	on := old.Rect()
-	for id := range k.placed {
-		if win, ok := k.kw.Window(id); ok && win.Geometry.X >= on.X && win.Geometry.X < on.X+on.W {
-			_ = k.put(ctx, win, min(win.Client.W, s.w), min(win.Client.H, s.h))
+	var mine []string
+	for _, win := range before {
+		if _, ok := k.placed[win.UUID]; ok && centerIn(win.Client, on) {
+			mine = append(mine, win.UUID)
 		}
 	}
+	k.settle(ctx, before, mine)
 	old.Close()
+	k.settle(ctx, before, mine)
 	return nil
+}
+
+// settle undoes what KWin does on its own when a screen comes or goes: it
+// takes each window to where it was the last time the desktop had those same
+// screens, so a window of the host's user could end where nobody sees it. The
+// windows in mine go to the screen; the rest, where they were before.
+func (k *KDE) settle(ctx context.Context, before []kwin.Window, mine []string) {
+	if err := k.kw.Sync(); err != nil {
+		return
+	}
+	for _, was := range before {
+		win, ok := k.kw.Window(was.UUID)
+		if !ok {
+			continue
+		}
+		if slices.Contains(mine, was.UUID) {
+			if !k.onScreen(win) {
+				_ = k.put(ctx, win, min(was.Client.W, k.screenAt.w), min(was.Client.H, k.screenAt.h))
+			}
+		} else if k.onScreen(win) {
+			debugf("apps: KWin took %s to the hidden screen: back to %v", win.AppID, was.Geometry)
+			_ = kwin.SetGeometry(ctx, k.bus, k.stateDir, was.UUID, was.Geometry)
+		}
+	}
+	_ = k.kw.Sync()
 }
 
 // put gives win a client area of w×h that starts at the corner of the
@@ -135,19 +173,30 @@ func (k *KDE) unplace(ctx context.Context, id string) error {
 	}
 	delete(k.placed, id)
 	var err error
-	if _, open := k.kw.Window(id); open {
-		if err = kwin.SetGeometry(ctx, k.bus, k.stateDir, id, h.at); err == nil && h.maximized {
+	win, open := k.kw.Window(id)
+	// Somebody took it from here meanwhile, at the host or from another
+	// device: it stays where they put it.
+	if open && (k.onScreen(win) || time.Since(h.moved) < movedSettle) {
+		if at, ok := k.backTo(h, win); ok {
+			err = kwin.SetGeometry(ctx, k.bus, k.stateDir, id, at)
+		}
+		if err == nil && h.maximized {
 			err = kwin.SetMaximized(ctx, k.bus, k.stateDir, id, true)
 		}
 		if err != nil {
 			err = fmt.Errorf("window %s: %w", id, err)
 		}
 	}
+	k.closeUnused()
+	return err
+}
+
+// closeUnused takes the screen away once no window is on it.
+func (k *KDE) closeUnused() {
 	if len(k.placed) == 0 && k.screen != nil {
 		k.screen.Close()
 		k.screen = nil
 	}
-	return err
 }
 
 // unplaceAll puts every window back: the session ends. If the agent is

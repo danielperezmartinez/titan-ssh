@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -139,10 +140,21 @@ func (c *Conn) Clipboard(limit int, want func() bool, got func(text string, whol
 }
 
 // Screens are the monitors' places in the desktop, in logical pixels.
-func (c *Conn) Screens() []Rect {
+func (c *Conn) Screens() []Rect { return c.screens(func(string) bool { return true }) }
+
+// Monitors are the screens but for those AddScreen made with a name that
+// starts with prefix, this connection's and any other's.
+func (c *Conn) Monitors(prefix string) []Rect {
+	return c.screens(func(name string) bool { return !strings.HasPrefix(name, screenPrefix+prefix) })
+}
+
+func (c *Conn) screens(want func(name string) bool) []Rect {
 	outs, _ := c.outs.List()
 	rs := make([]Rect, 0, len(outs))
 	for _, o := range outs {
+		if !want(o.Name) {
+			continue
+		}
 		l := o.Logical
 		if l.Dx() > 0 && l.Dy() > 0 {
 			rs = append(rs, Rect{X: l.Min.X, Y: l.Min.Y, W: l.Dx(), H: l.Dy()})
@@ -150,6 +162,9 @@ func (c *Conn) Screens() []Rect {
 	}
 	return rs
 }
+
+// Sync waits until KWin has told everything up to now.
+func (c *Conn) Sync() error { return c.wl.Roundtrip() }
 
 // Done is closed when the connection ends.
 func (c *Conn) Done() <-chan struct{} { return c.wl.Done() }

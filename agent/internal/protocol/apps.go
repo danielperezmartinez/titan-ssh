@@ -57,9 +57,15 @@ import (
 //	APPS_SCREEN       window u32, w u16, h u16,      client -> agent: show the window on a screen of its own
 //	                  scale u16                      that nobody sees, its client area w×h logical pixels
 //	                                                 drawn at scale 120ths; w 0 puts it back where it was
+//	APPS_HIDE         w u16, h u16, flags u8,        client -> agent (version 5): keep the windows of these
+//	                  app ids (UTF-8, '\n' between)  apps, and no others, off the host's monitors, on a
+//	                                                 screen nobody sees of at least w×h pixels. flags as
+//	                                                 HideShown
+//	APPS_SHOWN        shown u8                       agent -> client (version 5): the host's key brought
+//	                                                 those windows to the monitors (1) or hid them again (0)
 
 // AppsVersion is the remote apps protocol version this side speaks.
-const AppsVersion = 4
+const AppsVersion = 5
 
 // APPS_HELLO flags (version 2 on).
 const (
@@ -75,6 +81,13 @@ const (
 	// AppsReadyClipboard: the host's clipboard can be shared, and the client
 	// asked for it.
 	AppsReadyClipboard uint8 = 1 << 0
+)
+
+// APPS_HIDE flags.
+const (
+	// HideShown: the host's key had the windows on the monitors (APPS_SHOWN)
+	// before this connection, and they stay there until it is pressed again.
+	HideShown uint8 = 1 << 0
 )
 
 // MaxClipText bounds the text that goes between the clipboards.
@@ -109,7 +122,7 @@ const (
 // Rect is a rectangle of a window's frame, in pixels.
 type Rect struct{ X, Y, W, H int }
 
-func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsScreen }
+func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsShown }
 
 func encodeApps(f Frame) []byte {
 	be := binary.BigEndian
@@ -128,6 +141,12 @@ func encodeApps(f Frame) []byte {
 		return append([]byte(nil), f.Bytes...)
 	case TypeAppsReady:
 		return []byte{f.Version, f.Flags}
+	case TypeAppsHide:
+		b := be.AppendUint16(nil, uint16(f.Width))
+		b = be.AppendUint16(b, uint16(f.Height))
+		return append(append(b, f.Flags), f.Bytes...)
+	case TypeAppsShown:
+		return []byte{f.Flags}
 	case TypeAppsNotice:
 		return []byte(f.Reason)
 	case TypeAppsWindow:
@@ -191,11 +210,12 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 		TypeAppsTile: 4 + 9, TypeAppsFrameEnd: 8, TypeAppsAck: 8, TypeAppsPointer: 8,
 		TypeAppsFocus: 4, TypeAppsClose: 4, TypeAppsResize: 8, TypeAppsShape: 4, TypeAppsAction: 5,
 		TypeAppsReady: 2, TypeAppsScreen: 10,
+		TypeAppsHide: 5, TypeAppsShown: 1,
 	}[f.Type]
 	if len(p) < need {
 		return f, io.ErrUnexpectedEOF
 	}
-	if need >= 4 {
+	if need >= 4 && f.Type != TypeAppsHide {
 		f.Window = be.Uint32(p)
 	}
 	switch f.Type {
@@ -208,6 +228,11 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 		f.Bytes = append([]byte(nil), rest...)
 	case TypeAppsReady:
 		f.Version, f.Flags = p[0], p[1]
+	case TypeAppsHide:
+		f.Width, f.Height, f.Flags = int(be.Uint16(p)), int(be.Uint16(p[2:])), p[4]
+		f.Bytes = append([]byte(nil), p[5:]...)
+	case TypeAppsShown:
+		f.Flags = p[0]
 	case TypeAppsScreen:
 		f.Width, f.Height, f.Scale = int(be.Uint16(p[4:])), int(be.Uint16(p[6:])), be.Uint16(p[8:])
 	case TypeAppsCatalog, TypeAppsLaunch, TypeAppsClipText:

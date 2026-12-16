@@ -84,6 +84,8 @@ const (
 	TypeAppsClipGet    Type = 41 // agent -> client
 	TypeAppsClipText   Type = 42 // both
 	TypeAppsScreen     Type = 43 // client -> agent
+	TypeAppsHide       Type = 44 // client -> agent
+	TypeAppsShown      Type = 45 // agent -> client
 )
 
 // ErrUnknownType and ErrFrameTooLarge are protocol violations from a peer.

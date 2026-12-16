@@ -39,6 +39,8 @@ type KDE struct {
 	screen   *kwin.Screen
 	screenAt screenSize
 	placed   map[string]home
+	// releaseKey gives the host's key back (hide_linux.go).
+	releaseKey func()
 
 	catalogOnce sync.Once
 	catalog     []App
@@ -102,6 +104,11 @@ func NewKDE(s graphical.Session, stateDir, name string) (*KDE, error) {
 // Close ends the connections.
 func (k *KDE) Close() {
 	k.unplaceAll()
+	k.screenMu.Lock()
+	if k.releaseKey != nil {
+		k.releaseKey()
+	}
+	k.screenMu.Unlock()
 	if k.pw != nil {
 		k.pw.Close()
 	}
@@ -197,6 +204,15 @@ func (k *KDE) Resize(id string, w, h int) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	k.screenMu.Lock()
+	defer k.screenMu.Unlock()
+	if _, ok := k.placed[id]; ok && k.onScreen(win) && (w > k.screenAt.w || h > k.screenAt.h) {
+		// Bigger than the screen nobody sees: that one grows first.
+		if err := k.makeRoom(ctx, w, h, win, k.screenAt.scale); err != nil {
+			return err
+		}
+		return k.put(ctx, win, w, h)
+	}
 	return kwin.SetGeometry(ctx, k.bus, k.stateDir, id, kwin.FrameFor(win, w, h))
 }
 

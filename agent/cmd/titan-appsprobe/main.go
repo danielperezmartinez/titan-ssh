@@ -43,7 +43,7 @@ type win struct {
 func main() {
 	publish := flag.String("apps", "", "app ids to publish, comma separated")
 	catalog := flag.Bool("catalog", false, "print the host's catalog (without icons) and exit")
-	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), down, up, resize:<app>,<w>,<h>, screen:<app>,<w>,<h>,<scale in 120ths> (w 0 puts it back), copy:<s> (into the client's clipboard), ctrl:<code>, close:<app>")
+	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), down, up, resize:<app>,<w>,<h>, screen:<app>,<w>,<h>,<scale in 120ths> (w 0 puts it back), copy:<s> (into the client's clipboard), ctrl:<code>, chord:<code>,<modifiers>, hide:<w>,<h>,<flags>,<app>... , close:<app>")
 	out := flag.String("out", ".", "directory for the PNG files")
 	quality := flag.Int("quality", 0, "0 lossless, 1..100 JPEG")
 	hover := flag.Bool("hover", true, "the host's pointer follows a plain hover")
@@ -231,6 +231,9 @@ func main() {
 		case "screen":
 			// screen:<app>,w,h,<scale in 120ths>; w 0 puts the window back.
 			send(protocol.Frame{Type: protocol.TypeAppsScreen, Window: target().num, Width: atoi16(args[1]), Height: atoi16(args[2]), Scale: uint16(atoi16(args[3]))})
+		case "hide":
+			// hide:<w>,<h>,<flags>,<app>...: those apps' windows, and no others.
+			send(protocol.Frame{Type: protocol.TypeAppsHide, Width: atoi16(args[0]), Height: atoi16(args[1]), Flags: uint8(atoi16(args[2])), Bytes: []byte(strings.Join(args[3:], "\n"))})
 		case "copy":
 			// The client's clipboard from now on.
 			clipText = arg
@@ -239,6 +242,9 @@ func main() {
 			code, err := strconv.Atoi(arg)
 			check(err)
 			send(protocol.Frame{Type: protocol.TypeKey, Key: uint16(code), Mods: protocol.ModCtrl, Action: protocol.ActionPress})
+		case "chord":
+			// chord:<code>,<modifiers>
+			send(protocol.Frame{Type: protocol.TypeKey, Key: uint16(atoi16(args[0])), Mods: uint8(atoi16(args[1])), Action: protocol.ActionPress})
 		case "close":
 			send(protocol.Frame{Type: protocol.TypeAppsClose, Window: target().num})
 		default:
@@ -305,6 +311,8 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 		send(protocol.Frame{Type: protocol.TypeAppsClipText, Bytes: []byte(clipText)})
 	case protocol.TypeAppsClipText:
 		logf("copied on the host: %q", f.Bytes)
+	case protocol.TypeAppsShown:
+		logf("shown on the host: %d", f.Flags)
 	case protocol.TypeAppsNotice:
 		logf("notice: %s", f.Reason)
 	}
