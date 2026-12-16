@@ -98,6 +98,16 @@ class RemoteApps(
     /** What the agent of this connection said it can do; null before, and with an agent older than version 4. */
     val ready: StateFlow<AppsFrame.Ready?> = _ready.asStateFlow()
 
+    private val _shownOnHost = MutableStateFlow(false)
+
+    /** The host's key brought the hidden windows to its monitors (ADR-0037); outlives a reconnection. */
+    val shownOnHost: StateFlow<Boolean> = _shownOnHost.asStateFlow()
+
+    /** The user chose here what is hidden: that counts again, not the host's key. */
+    internal fun forgetShownOnHost() {
+        _shownOnHost.value = false
+    }
+
     private val _cursor = MutableStateFlow<RemotePointer?>(null)
 
     /** The pointer's image over the destination's windows, null until the agent sends one. */
@@ -173,6 +183,7 @@ class RemoteApps(
                 _ready.value = frame
                 clipboard?.receive(frame)
             }
+            is AppsFrame.Shown -> _shownOnHost.value = frame.shown
             is AppsFrame.ClipGet, is AppsFrame.ClipText -> clipboard?.receive(frame)
             is AgentFrame.CursorShape -> cursorShape(frame)
             is AppsFrame.Window -> window(frame)

@@ -2,6 +2,7 @@ package io.github.danielperezmartinez.titanssh.terminal
 
 import io.github.danielperezmartinez.titanssh.config.HostAuth
 import io.github.danielperezmartinez.titanssh.config.HostKeyPolicy
+import io.github.danielperezmartinez.titanssh.config.PublishedApp
 import io.github.danielperezmartinez.titanssh.config.ResilienceLevel
 import io.github.danielperezmartinez.titanssh.config.ResolvedConnection
 import io.github.danielperezmartinez.titanssh.config.SessionScript
@@ -368,7 +369,8 @@ class SessionTab(
     private var appsLink: AppsTransport? = null
 
     /** The apps a remote apps tab publishes now: the session's, or what the user picked since. */
-    private var publishedApps: List<String> = resolved.session.apps.apps.map { it.id }
+    private val _publishedApps = MutableStateFlow(resolved.session.apps.apps)
+    val publishedApps: StateFlow<List<PublishedApp>> = _publishedApps.asStateFlow()
 
     /**
      * Input events in order, from the UI to the channel. Whatever is still
@@ -1112,7 +1114,7 @@ class SessionTab(
         while (inputQueue.tryReceive().isSuccess) {
             continue
         }
-        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps, resolved.session.apps.hover, resolved.session.apps.clipboard) {
+        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps.value.map { it.id }, resolved.session.apps.hover, resolved.session.apps.clipboard) {
             if (_status.value.phase != TabPhase.CONNECTED) markConnected()
             _mousepad.value = MousepadStatus(ready = true)
         }
@@ -1139,11 +1141,15 @@ class SessionTab(
 
     /**
      * Publishes [apps] in a remote apps tab from now on: the agent shows their
-     * windows and stops showing the others' at once (ADR-0034).
+     * windows and stops showing the others' at once (ADR-0034). Which of them
+     * it hides is for whoever shows the windows to ask ([AppsFrame.Hide]).
      */
-    fun publishApps(apps: List<String>) {
-        publishedApps = apps
-        sendInput(AppsFrame.Hello(AppsCodec.VERSION, appsQuality(), apps, resolved.session.apps.hover, resolved.session.apps.clipboard))
+    fun publishApps(apps: List<PublishedApp>) {
+        val ids = apps.map { it.id }
+        val before = _publishedApps.value.map { it.id }
+        _publishedApps.value = apps
+        if (ids == before) return
+        sendInput(AppsFrame.Hello(AppsCodec.VERSION, appsQuality(), ids, resolved.session.apps.hover, resolved.session.apps.clipboard))
     }
 
     private fun appsQuality(): Int = when (resolved.session.apps.quality) {

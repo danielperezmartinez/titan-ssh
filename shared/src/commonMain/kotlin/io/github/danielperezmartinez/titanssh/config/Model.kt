@@ -340,6 +340,11 @@ data class PublishedApp(
     val id: String,
     /** The name the destination's catalog gave it, to show before connecting. */
     val name: String = id,
+    /**
+     * Whether its windows stay off the destination's monitors while the desktop
+     * app uses them (ADR-0037). A phone always takes them to a screen of its own.
+     */
+    val hidden: Boolean = true,
 )
 
 /** A remote apps session's own settings (ADR-0034). */

@@ -42,6 +42,8 @@ class AppsFramesTest {
             AppsFrame.ClipGet to "2900000000",
             AppsFrame.ClipText("ñ") to "2a00000002c3b1",
             AppsFrame.Screen(9, 412, 900, 315) to "2b0000000a00000009019c0384013b",
+            AppsFrame.Hide(2560, 1440, shown = true, apps = listOf("a", "b")) to "2c000000080a0005a001610a62",
+            AppsFrame.Shown(true) to "2d0000000101",
         )
         for ((frame, wire) in golden) {
             assertEquals(wire, hex(AgentProtocol.encode(frame)), "encode $frame")
@@ -57,7 +59,7 @@ class AppsFramesTest {
 
     @Test
     fun short_frames_are_rejected() {
-        for (code in listOf(23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 43)) {
+        for (code in listOf(23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 43, 44)) {
             assertFailsWith<AgentProtocolException>("type $code") {
                 AgentProtocol.FrameDecoder().feed(byteArrayOf(code.toByte(), 0, 0, 0, 1, 0))
             }

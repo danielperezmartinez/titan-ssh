@@ -27,7 +27,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import io.github.danielperezmartinez.titanssh.config.PublishedApp
 import io.github.danielperezmartinez.titanssh.theme.TitanColors
 import io.github.danielperezmartinez.titanssh.theme.TitanDimens
+import io.github.danielperezmartinez.titanssh.terminal.AppsCodec
 import io.github.danielperezmartinez.titanssh.terminal.AppsFrame
+import io.github.danielperezmartinez.titanssh.terminal.hideOnHost
 import io.github.danielperezmartinez.titanssh.terminal.appMatches
 import io.github.danielperezmartinez.titanssh.terminal.openAppWindow
 import io.github.danielperezmartinez.titanssh.terminal.RemoteApps
@@ -54,6 +56,8 @@ fun AppsView(
     val windows by apps.windows.collectAsState()
     val catalog by apps.catalog.collectAsState()
     val notice by apps.notice.collectAsState()
+    val ready by apps.ready.collectAsState()
+    val shownOnHost by apps.shownOnHost.collectAsState()
     val pendingHostKey by tab.pendingHostKey.collectAsState()
     val changedHostKey by tab.changedHostKey.collectAsState()
     var filter by remember { mutableStateOf("") }
@@ -64,7 +68,7 @@ fun AppsView(
 
     fun publish(list: List<PublishedApp>) {
         onPublish(list)
-        tab.publishApps(list.map { it.id })
+        tab.publishApps(list)
     }
 
     Column(modifier.background(TitanColors.Canvas)) {
@@ -119,6 +123,8 @@ fun AppsView(
                 }
             }
 
+            // On the desktop, each app is hidden on the host or seen in both places (ADR-0037).
+            val canHide = opener == null && ready.let { it == null || it.version >= AppsCodec.HIDE_VERSION }
             SectionHeader("Apps publicadas")
             if (published.isEmpty()) {
                 Caption("Ninguna todavía: elige abajo qué apps del destino quieres usar desde aquí.")
@@ -152,6 +158,16 @@ fun AppsView(
                         enabled = connected,
                     )
                 }
+                if (canHide) {
+                    TitanSegmented(
+                        "En el monitor del destino",
+                        listOf(true, false),
+                        app.hidden && !shownOnHost,
+                        { tab.hideOnHost(app.id, it) },
+                        optionLabel = { if (it) "oculta" else "visible" },
+                    )
+                    Spacer(Modifier.height(TitanDimens.SpaceSm))
+                }
                 if (opener != null) {
                     for (w in windows.filter { it.parentKey == null && appMatches(app.id, catalog, it.appId) }) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -184,6 +200,18 @@ fun AppsView(
                     "Es la misma instancia: lo que hagas en un sitio se ve en el otro." +
                     if (opener != null) " Al abrirla aquí, su ventana en el destino toma el tamaño del móvil; [x] la cierra allí." else "",
             )
+
+            if (canHide && published.any { it.hidden }) {
+                Caption(
+                    if (shownOnHost) {
+                        "Con el atajo del destino se han traído todas las ventanas a su monitor. " +
+                            "Vuelven a ocultarse con el mismo atajo o eligiendo aquí «oculta»."
+                    } else {
+                        "Ctrl+Alt+Mayús+H cambia entre oculta y visible: en una ventana de aquí, solo su app; " +
+                            "en el teclado del destino, todas las ocultas. Al cerrar la sesión vuelven a su monitor."
+                    },
+                )
+            }
 
             SectionHeader("Apps del destino")
             val list = catalog

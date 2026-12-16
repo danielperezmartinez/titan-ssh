@@ -55,6 +55,16 @@ class RemoteAppsTest {
     }
 
     @Test
+    fun what_the_host_key_showed_stays_shown_after_a_drop() {
+        val apps = RemoteApps(newSurface = ::FakeSurface)
+        apps.apply(AppsFrame.Shown(true))
+        apps.connectionStarted()
+        assertTrue(apps.shownOnHost.value)
+        apps.forgetShownOnHost()
+        assertTrue(!apps.shownOnHost.value)
+    }
+
+    @Test
     fun a_dialog_names_its_owner_by_key() {
         val apps = RemoteApps(newSurface = ::FakeSurface)
         apps.apply(AppsFrame.Window(1, 0, 0, "obsidian", "vault"))

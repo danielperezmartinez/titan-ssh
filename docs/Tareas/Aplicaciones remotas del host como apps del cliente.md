@@ -13,7 +13,7 @@ Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-13T08:24:42+01:00
-Última modificación: 2026-12-16T11:00:00+01:00
+Última modificación: 2026-12-16T18:24:13+01:00
 ---
 
 # Aplicaciones remotas del host como apps del cliente
@@ -259,6 +259,8 @@ Mejoras aparte:
 - [[Nitidez y escalado HiDPI en las aplicaciones remotas]]: hecho, falta la
   prueba del usuario.
 - [[Menús que sobresalen por arriba en las aplicaciones remotas]]
+- [[Ocultar en el destino las apps remotas usadas desde el escritorio]]: hecho,
+  falta la prueba del usuario.
 
 Ideas sin priorizar:
 

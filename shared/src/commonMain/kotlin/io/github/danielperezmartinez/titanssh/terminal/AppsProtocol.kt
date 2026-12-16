@@ -10,7 +10,13 @@ package io.github.danielperezmartinez.titanssh.terminal
  */
 object AppsCodec {
     /** The remote apps protocol version this client speaks. */
-    const val VERSION = 4
+    const val VERSION = 5
+
+    /** The first version whose agent understands [AppsFrame.Hide]. */
+    const val HIDE_VERSION = 5
+
+    /** APPS_HIDE flag: the host's key had the windows on the monitors. */
+    const val HIDE_SHOWN = 1
 
     /** APPS_HELLO flag (version 2 on): the host's pointer follows a plain hover over the focused window. */
     const val HELLO_HOVER = 1
@@ -59,6 +65,8 @@ object AppsCodec {
             AgentProtocol.Type.APPS_ACTION -> 5
             AgentProtocol.Type.APPS_READY -> 2
             AgentProtocol.Type.APPS_SCREEN -> 10
+            AgentProtocol.Type.APPS_HIDE -> 5
+            AgentProtocol.Type.APPS_SHOWN -> 1
             AgentProtocol.Type.APPS_WINDOW_GONE, AgentProtocol.Type.APPS_FOCUS,
             AgentProtocol.Type.APPS_CLOSE, AgentProtocol.Type.APPS_SHAPE -> 4
             else -> 0
@@ -121,6 +129,12 @@ object AppsCodec {
             AgentProtocol.Type.APPS_CLIP_GET -> AppsFrame.ClipGet
             AgentProtocol.Type.APPS_CLIP_TEXT -> AppsFrame.ClipText(p.decodeToString())
             AgentProtocol.Type.APPS_SCREEN -> AppsFrame.Screen(window, u16(p, 4), u16(p, 6), u16(p, 8))
+            AgentProtocol.Type.APPS_HIDE -> AppsFrame.Hide(
+                u16(p, 0), u16(p, 2),
+                shown = p[4].toInt() and HIDE_SHOWN != 0,
+                apps = p.copyOfRange(5, p.size).decodeToString().split('\n').filter { it.isNotBlank() },
+            )
+            AgentProtocol.Type.APPS_SHOWN -> AppsFrame.Shown(p[0].toInt() != 0)
             else -> throw AgentProtocolException("Not a remote apps frame: ${type.name}")
         }
     }
@@ -175,6 +189,11 @@ object AppsCodec {
         is AppsFrame.Screen -> ByteArray(10).also {
             putU32(it, 0, f.window); putU16(it, 4, f.width); putU16(it, 6, f.height); putU16(it, 8, f.scale)
         }
+        is AppsFrame.Hide -> ByteArray(5).also {
+            putU16(it, 0, f.width); putU16(it, 2, f.height)
+            it[4] = (if (f.shown) HIDE_SHOWN else 0).toByte()
+        } + f.apps.joinToString("\n").encodeToByteArray()
+        is AppsFrame.Shown -> byteArrayOf(if (f.shown) 1 else 0)
         is AppsFrame.Launch -> f.appId.encodeToByteArray()
         is AppsFrame.Notice -> f.text.encodeToByteArray()
         is AppsFrame.Shape -> ByteArray(4 + 8 * f.rects.size).also {
@@ -358,5 +377,20 @@ sealed interface AppsFrame : AgentFrame {
      */
     data class Screen(val window: Long, val width: Int, val height: Int, val scale: Int) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_SCREEN
+    }
+
+    /**
+     * Client → agent (version 5 on): keep the windows of [apps], and of no other,
+     * off the host's monitors, on a screen nobody sees of at least
+     * [width]×[height] pixels (ADR-0037). [shown] if the host's key had them on
+     * the monitors before this connection: they stay until it is pressed again.
+     */
+    data class Hide(val width: Int, val height: Int, val shown: Boolean, val apps: List<String>) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_HIDE
+    }
+
+    /** Agent → client: the host's key brought the hidden windows to the monitors ([shown]) or hid them again. */
+    data class Shown(val shown: Boolean) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_SHOWN
     }
 }

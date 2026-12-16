@@ -1,6 +1,7 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
 import io.github.danielperezmartinez.titanssh.config.ConfigController
+import io.github.danielperezmartinez.titanssh.config.PublishedApp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,30 @@ object RemoteAppsHub {
     }
 
     internal fun remove(tab: SessionTab) = _tabs.update { it - tab }
+}
+
+/**
+ * Keeps the windows of the published app [id] off the host's monitors, or not
+ * (ADR-0037), from now on and in the saved session.
+ */
+fun SessionTab.hideOnHost(id: String, hidden: Boolean) {
+    remoteApps?.forgetShownOnHost()
+    fun List<PublishedApp>.changed() = map { if (it.id == id) it.copy(hidden = hidden) else it }
+    publishApps(publishedApps.value.changed())
+    val controller = RemoteAppsHub.controller ?: return
+    val saved = controller.state.value.sessions.firstOrNull { it.id == resolved.session.id } ?: return
+    val apps = saved.apps.copy(apps = saved.apps.apps.changed())
+    if (apps != saved.apps) controller.upsertSession(saved.copy(apps = apps))
+}
+
+/**
+ * The key of a remote window: hides its app ([windowAppId]) on the host, or
+ * shows it. If the host's own key has the windows on its monitors, it hides them again.
+ */
+fun SessionTab.toggleHiddenOnHost(windowAppId: String) {
+    val apps = remoteApps ?: return
+    val app = publishedApps.value.firstOrNull { apps.belongs(it.id, windowAppId) } ?: return
+    hideOnHost(app.id, if (apps.shownOnHost.value) true else !app.hidden)
 }
 
 /** The windows of app [id] that stand on their own (no dialogs) and have an image to show. */

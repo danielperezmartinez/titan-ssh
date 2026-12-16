@@ -23,6 +23,14 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -51,6 +59,7 @@ import io.github.danielperezmartinez.titanssh.terminal.RemoteCatalogApp
 import io.github.danielperezmartinez.titanssh.terminal.RemotePointer
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
 import io.github.danielperezmartinez.titanssh.terminal.drawScreenSurface
+import io.github.danielperezmartinez.titanssh.terminal.toggleHiddenOnHost
 import java.awt.Component
 import java.awt.Cursor
 import java.awt.Point
@@ -82,14 +91,38 @@ fun RemoteAppWindows() {
         val apps = tab.remoteApps ?: continue
         key(tab.id) {
             val status by tab.status.collectAsState()
-            RemoteAppWindows(apps, live = status.phase == TabPhase.CONNECTED, send = tab::sendInput)
+            val published by tab.publishedApps.collectAsState()
+            RemoteAppWindows(
+                apps,
+                live = status.phase == TabPhase.CONNECTED,
+                send = tab::sendInput,
+                hidden = published.filter { it.hidden }.map { it.id },
+                onToggleHidden = tab::toggleHiddenOnHost,
+            )
         }
     }
 }
 
-/** The windows of [apps], whose input goes out through [send]; [live] while connected. */
+/**
+ * The windows of [apps], whose input goes out through [send]; [live] while
+ * connected. The host keeps those of the [hidden] apps off its monitors
+ * (ADR-0037); [onToggleHidden] changes it for the app of a window, by its app id.
+ */
 @Composable
-fun RemoteAppWindows(apps: RemoteApps, live: Boolean, send: (AgentFrame) -> Unit) {
+fun RemoteAppWindows(
+    apps: RemoteApps,
+    live: Boolean,
+    send: (AgentFrame) -> Unit,
+    hidden: List<String> = emptyList(),
+    onToggleHidden: (String) -> Unit = {},
+) {
+    val ready by apps.ready.collectAsState()
+    val shownOnHost by apps.shownOnHost.collectAsState()
+    LaunchedEffect(ready, hidden, shownOnHost) {
+        if ((ready?.version ?: 0) < AppsCodec.HIDE_VERSION) return@LaunchedEffect
+        val (w, h) = largestScreen()
+        send(AppsFrame.Hide(w, h, shownOnHost, hidden))
+    }
     val windows by apps.windows.collectAsState()
     val catalog by apps.catalog.collectAsState()
     val icons = remember(catalog) { HashMap<String, Painter?>() }
@@ -100,7 +133,7 @@ fun RemoteAppWindows(apps: RemoteApps, live: Boolean, send: (AgentFrame) -> Unit
         // AWT cannot give a frame to, or take it from, a window on screen: it opens again.
         key(w.key, w.bare) {
             val icon = icons.getOrPut(w.appId) { iconFor(catalog, w.appId) }
-            RemoteWindow(send, apps, w.key, icon, live, pointer)
+            RemoteWindow(send, apps, w.key, icon, live, pointer, onToggleHidden)
         }
     }
 }
@@ -114,6 +147,7 @@ private fun RemoteWindow(
     icon: Painter?,
     live: Boolean,
     pointer: Cursor,
+    onToggleHidden: (String) -> Unit,
 ) {
     val windows by apps.windows.collectAsState()
     val w = windows.firstOrNull { it.key == key } ?: return
@@ -130,6 +164,7 @@ private fun RemoteWindow(
         size = DpSize((w.content.width / density0).dp, (w.content.height / density0).dp),
     )
     val typing = remember { HardwareTyping() }
+    val hideKey = remember { HideKey() }
     val title = w.title + if (w.stale || !live) "  (reconectando)" else ""
     Window(
         onCloseRequest = { send { AppsFrame.Close(it) } },
@@ -138,6 +173,7 @@ private fun RemoteWindow(
         icon = icon,
         decoration = if (w.bare) WindowDecoration.Undecorated(BARE_RESIZE_BORDER) else WindowDecoration.SystemDefault,
         onPreviewKeyEvent = { event ->
+            if (hideKey.takes(event) { onToggleHidden(current.appId) }) return@Window true
             val frames = typing.frames(event) ?: return@Window false
             frames.forEach(sendInput)
             true
@@ -234,6 +270,41 @@ private fun RemoteWindow(
         }
     }
 }
+
+/**
+ * Ctrl+Alt+Shift+H, which the host has as its own key for the same: it shows or
+ * hides the app on the host's monitors, and nothing of it reaches the app.
+ */
+internal class HideKey {
+    // Until another key goes down, what the platform types is this one's.
+    private var held = false
+
+    fun takes(event: KeyEvent, action: () -> Unit): Boolean {
+        if (event.type == KeyEventType.KeyDown) {
+            val pressed = event.key == Key.H && event.isCtrlPressed && event.isAltPressed && event.isShiftPressed
+            // It repeats while held.
+            if (pressed && !held) action()
+            held = pressed
+            return pressed
+        }
+        val mine = held
+        if (event.type == KeyEventType.KeyUp && event.key == Key.H) held = false
+        return mine
+    }
+}
+
+/** The size of this computer's largest screen, in pixels: no remote window needs more to be whole. */
+private fun largestScreen(): Pair<Int, Int> {
+    val modes = runCatching {
+        java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.displayMode }
+    }.getOrDefault(emptyList())
+    val w = modes.maxOfOrNull { it.width } ?: 0
+    val h = modes.maxOfOrNull { it.height } ?: 0
+    return w.coerceIn(MIN_HIDDEN_WIDTH, 0x4000) to h.coerceIn(MIN_HIDDEN_HEIGHT, 0x4000)
+}
+
+private const val MIN_HIDDEN_WIDTH = 1280
+private const val MIN_HIDDEN_HEIGHT = 800
 
 /** One popup of window [key]: frame rectangle [rect], placed against the content's screen origin. */
 @Composable
