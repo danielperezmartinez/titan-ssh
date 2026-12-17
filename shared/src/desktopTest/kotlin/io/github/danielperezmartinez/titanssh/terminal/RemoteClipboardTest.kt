@@ -184,12 +184,26 @@ class RemoteClipboardTest {
         val one = taken().single() as AppsFrame.ClipData
         clip.copy("otra cosa")
         c.receive(image(one.bytes.size))
-        val two = taken().single() as AppsFrame.ClipData
-        assertContentEquals(png, one.bytes + two.bytes)
-        assertEquals(png.size.toLong(), two.total)
+        var all = one.bytes + (taken().single() as AppsFrame.ClipData).bytes
+        while (all.size < png.size) {
+            c.receive(image(all.size))
+            val next = taken().single() as AppsFrame.ClipData
+            assertEquals(png.size.toLong(), next.total)
+            all += next.bytes
+        }
+        assertContentEquals(png, all)
         assertEquals(1, clip.reads, "read once, at the first piece")
         c.receive(image(id = 6))
         assertEquals(listOf<AgentFrame>(AppsFrame.ClipData(6, 0, 0, ByteArray(0))), taken(), "no image any more")
+    }
+
+    @Test
+    fun the_pieces_follow_the_link() {
+        assertEquals(128 * 1024, pieceSize(pieceSize(0, 0), 50))
+        assertEquals(AppsCodec.CLIP_PIECE, pieceSize(AppsCodec.CLIP_PIECE, 50))
+        assertEquals(64 * 1024, pieceSize(64 * 1024, 450))
+        assertEquals(32 * 1024, pieceSize(64 * 1024, 900))
+        assertEquals(32 * 1024, pieceSize(32 * 1024, 900))
     }
 
     @Test

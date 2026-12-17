@@ -19,7 +19,8 @@ import (
 //     manager marks as secret, stays there.
 //
 // An image goes in pieces, and whoever wants it asks for each one: there is
-// never more than one ahead of the windows' frames or the input.
+// never more than one ahead of the windows' frames or the input. A piece is as
+// long as the link takes in well under a second (pieceSize).
 //
 // The content never goes to the log.
 
@@ -59,6 +60,28 @@ const (
 	clipImageKept = time.Minute
 )
 
+// pieceSize is how long the next piece of an image may be, after one of last
+// bytes (0 at the start) whose next was asked for took later. RemoteClipboard,
+// in the client, does the same.
+func pieceSize(last int, took time.Duration) int {
+	switch {
+	case last == 0:
+		return pieceStart
+	case took < pieceFast:
+		return min(2*last, protocol.ClipPiece)
+	case took > pieceSlow:
+		return max(last/2, pieceMin)
+	}
+	return last
+}
+
+const (
+	pieceStart = 64 * 1024
+	pieceMin   = 32 * 1024
+	pieceFast  = 200 * time.Millisecond
+	pieceSlow  = 600 * time.Millisecond
+)
+
 var pngHeader = []byte("\x89PNG\r\n\x1a\n")
 
 type clipboard struct {
@@ -87,6 +110,8 @@ type clipPush struct {
 	id    uint32
 	data  []byte
 	timer *time.Timer
+	piece int // the last piece's size, and when it went
+	sent  time.Time
 }
 
 func (c *clipboard) shared() bool {
@@ -208,7 +233,9 @@ func (s *server) sendImage(f protocol.Frame) {
 	out := protocol.Frame{Type: protocol.TypeAppsClipData, Seq: f.Seq, From: f.From}
 	s.clip.mu.Lock()
 	if p := s.clip.push; s.clip.on && p != nil && p.id == f.Seq && f.From < uint32(len(p.data)) {
-		end := min(int(f.From)+protocol.ClipPiece, len(p.data))
+		p.piece = pieceSize(p.piece, time.Since(p.sent))
+		p.sent = time.Now()
+		end := min(int(f.From)+p.piece, len(p.data))
 		out.Total, out.Bytes = uint32(len(p.data)), p.data[f.From:end]
 		p.timer.Reset(clipImageKept)
 		if end == len(p.data) {

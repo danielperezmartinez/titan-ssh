@@ -243,10 +243,16 @@ func TestImageOfTheHostIsSentAsTheClientAsks(t *testing.T) {
 		c.send(protocol.Frame{Type: protocol.TypeAppsClipGet, Flags: protocol.ClipImage, Seq: offer.Seq, From: uint32(from)})
 		return c.until(protocol.TypeAppsClipData, nil)
 	}
-	one := get(0)
-	two := get(len(one.Bytes))
-	if !bytes.Equal(append(one.Bytes, two.Bytes...), pic) {
-		t.Errorf("sent %d and %d bytes", len(one.Bytes), len(two.Bytes))
+	var all []byte
+	for len(all) < len(pic) {
+		f := get(len(all))
+		if len(f.Bytes) == 0 || len(f.Bytes) > protocol.ClipPiece {
+			t.Fatalf("a piece of %d bytes", len(f.Bytes))
+		}
+		all = append(all, f.Bytes...)
+	}
+	if !bytes.Equal(all, pic) {
+		t.Error("sent another image")
 	}
 	if f := get(0); f.Total != 0 {
 		t.Error("kept the image after it was sent")
@@ -258,6 +264,25 @@ func TestImageOfTheHostIsSentAsTheClientAsks(t *testing.T) {
 	c.until(protocol.TypeAppsClipText, nil)
 	if f := get(0); f.Total != 0 {
 		t.Error("sent an image that is no longer the clipboard's")
+	}
+}
+
+func TestPieceSizeFollowsTheLink(t *testing.T) {
+	size := pieceSize(0, 0)
+	for range 10 {
+		size = pieceSize(size, 10*time.Millisecond)
+	}
+	if size != protocol.ClipPiece {
+		t.Errorf("fast link: %d", size)
+	}
+	if got := pieceSize(size, 450*time.Millisecond); got != size {
+		t.Errorf("steady link: %d", got)
+	}
+	for range 10 {
+		size = pieceSize(size, time.Second)
+	}
+	if size != pieceMin {
+		t.Errorf("slow link: %d", size)
 	}
 }
 

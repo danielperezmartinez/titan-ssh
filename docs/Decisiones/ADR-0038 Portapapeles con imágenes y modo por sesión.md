@@ -8,7 +8,7 @@ Consecuencias: 'Se pueden pegar capturas en las apps del destino. El protocolo d
 Reemplaza: []
 Reemplazada por: []
 Fecha de creación: 2026-12-17T17:35:00+01:00
-Última modificación: 2026-12-17T17:35:00+01:00
+Última modificación: 2026-12-17T18:30:00+01:00
 ---
 
 # ADR-0038 · Portapapeles con imágenes y modo por sesión
@@ -52,9 +52,10 @@ Tareas: [[Imágenes en el portapapeles de las aplicaciones remotas]],
 6. `APPS_CLIP_OFFER` dice qué hay (texto, imagen o ambos), porque una app del
    destino mira los formatos antes de pegar. Si hay texto e imagen, elige la
    app que pega; en el sentido contrario llega el texto.
-7. Quien recibe pide la imagen por trozos de 256 KiB, uno cada vez
-   (`APPS_CLIP_GET` y `APPS_CLIP_DATA`). Así nunca hay más de un trozo por
-   delante de la entrada o de las ventanas.
+7. Quien recibe pide la imagen por trozos, uno cada vez (`APPS_CLIP_GET` y
+   `APPS_CLIP_DATA`). Así nunca hay más de un trozo por delante de la entrada o
+   de las ventanas. Quien envía ajusta su tamaño, de 32 a 256 KiB, a lo que la
+   red lleva en unas décimas de segundo.
 8. Versión 6 del protocolo. Con un extremo anterior se comparte solo texto, con
    las mismas tramas que antes.
 9. Se mantienen las reglas de ADR-0036: secretos que no salen, sin bucles,
@@ -77,5 +78,5 @@ Tareas: [[Imágenes en el portapapeles de las aplicaciones remotas]],
 - Positivas: capturas y texto entre equipos con el Ctrl+V de siempre, y control
   de lo que cruza en el escritorio remoto.
 - Negativas / compromisos: un trozo cada vez limita la velocidad en redes con
-  mucha latencia (unos 2,5 MB/s con 100 ms). Copiar un *fichero* de imagen en el
+  mucha latencia (hasta unos 2,5 MB/s con 100 ms). Copiar un *fichero* de imagen en el
   explorador no cuenta como copiar una imagen.

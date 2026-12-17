@@ -9,7 +9,7 @@ Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-16T08:22:13+01:00
-Última modificación: 2026-12-16T11:00:00+01:00
+Última modificación: 2026-12-17T18:30:00+01:00
 ---
 
 # Portapapeles de texto en las aplicaciones remotas
@@ -73,7 +73,10 @@ fuera de esta tarea.
   líneas.
 - Tests: `RemoteClipboardTest`, `AppsFramesTest` y los de `internal/apps` en el
   agente (sin bucles, textos largos, reconexión, nada en los registros).
-- Sin probar: la app de Windows, Klipper en marcha y un gestor de contraseñas
+- 2026-12-17: el portapapeles de Windows, en los dos sentidos y con acentos
+  (máquina virtual, arnés sin las ventanas de la app). Detalle en
+  [[Imágenes en el portapapeles de las aplicaciones remotas]].
+- Sin probar: la app completa en Windows, Klipper en marcha y un gestor de contraseñas
   real en el destino.
 
 Al probar salió un fallo anterior: en Android, Ctrl+letra de un teclado físico

@@ -57,6 +57,18 @@ internal fun pngSize(png: ByteArray): Pair<Long, Long>? {
 private val PNG_HEADER = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
 /**
+ * How long the next piece of an image may be, after one of [last] bytes (0 at the start) whose next was
+ * asked for [tookMillis] later: as much as the link takes in well under a second, as the input waits
+ * behind it. The agent does the same (`pieceSize` in `agent/internal/apps/clipboard.go`).
+ */
+internal fun pieceSize(last: Int, tookMillis: Long): Int = when {
+    last == 0 -> 64 * 1024
+    tookMillis < 200 -> minOf(2 * last, AppsCodec.CLIP_PIECE)
+    tookMillis > 600 -> maxOf(last / 2, 32 * 1024)
+    else -> last
+}
+
+/**
  * A remote apps session's side of the shared clipboard (ADR-0036), text and,
  * with an agent of version 6 on, images (ADR-0038):
  *
@@ -90,7 +102,11 @@ class RemoteClipboard(
     private val events = Channel<Event>(Channel.UNLIMITED)
 
     /** An image on its way: [bytes] holds it whole from the start, [have] of them here. */
-    private class Transfer(val id: Long, val bytes: ByteArray, var have: Int = 0)
+    private class Transfer(val id: Long, val bytes: ByteArray, var have: Int = 0) {
+        /** The size of the last piece sent, and when it went. */
+        var piece = 0
+        var sent: TimeMark? = null
+    }
 
     // The state below is [run]'s only.
     private val focused = mutableSetOf<Long>()
@@ -196,7 +212,9 @@ class RemoteClipboard(
             return
         }
         val from = f.from.toInt()
-        val end = minOf(from + AppsCodec.CLIP_PIECE, image.bytes.size)
+        image.piece = pieceSize(image.piece, image.sent?.elapsedNow()?.inWholeMilliseconds ?: 0)
+        image.sent = clock.markNow()
+        val end = minOf(from + image.piece, image.bytes.size)
         send(AppsFrame.ClipData(f.id, image.bytes.size.toLong(), f.from, image.bytes.copyOfRange(from, end)))
         if (end == image.bytes.size) giving = null
     }
