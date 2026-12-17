@@ -108,7 +108,8 @@ sincronía.
 - Lista y estado de ventanas por `org_kde_plasma_window_management`;
   imagen por `zkde_screencast_unstable_v1` y el cliente PipeWire propio
   conectado al socket PipeWire del usuario; entrada por
-  `org_kde_kwin_fake_input`; mover y redimensionar por un script de KWin
+  `org_kde_kwin_fake_input` (la rueda, por el EIS de KWin desde
+  [[Rueda con origen en el escritorio y las apps remotas de KDE]]); mover y redimensionar por un script de KWin
   cargado por D-Bus. Todo con los clientes Wayland, PipeWire y D-Bus que ya
   tiene el agente: sin cgo ni dependencias nuevas.
 - Se recorta la decoración de KWin con `client_geometry` para que el
