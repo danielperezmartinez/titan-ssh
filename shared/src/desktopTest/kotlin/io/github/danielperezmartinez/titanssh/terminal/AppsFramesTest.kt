@@ -38,12 +38,17 @@ class AppsFramesTest {
             AppsFrame.Action(9, AppsCodec.ACTION_MAXIMIZE) to "26000000050000000903",
             AppsFrame.Size(1, 800, 600, 0, 28, 800, 572, scale = 315) to "1b00000012000000010320025800000" + "01c0320023c013b",
             AppsFrame.Ready(4, AppsCodec.READY_CLIPBOARD) to "27000000020401",
-            AppsFrame.ClipOffer to "2800000000",
-            AppsFrame.ClipGet to "2900000000",
+            AppsFrame.ClipOffer() to "2800000000",
+            AppsFrame.ClipGet() to "2900000000",
             AppsFrame.ClipText("ñ") to "2a00000002c3b1",
             AppsFrame.Screen(9, 412, 900, 315) to "2b0000000a00000009019c0384013b",
             AppsFrame.Hide(2560, 1440, shown = true, apps = listOf("a", "b")) to "2c000000080a0005a001610a62",
             AppsFrame.Shown(true) to "2d0000000101",
+            AppsFrame.ClipOffer(AppsCodec.CLIP_TEXT or AppsCodec.CLIP_IMAGE) to "280000000103",
+            AppsFrame.ClipOffer(AppsCodec.CLIP_IMAGE, 7, 300_000) to "28000000090200000007000493e0",
+            AppsFrame.ClipGet(AppsCodec.CLIP_IMAGE, 7, 262_144) to "29000000090200000007" + "00040000",
+            AppsFrame.ClipData(7, 3, 1, byteArrayOf(8, 9)) to "2e0000000e0000000700000003000000010809",
+            AppsFrame.ClipData(7, 0, 0, ByteArray(0)) to "2e0000000c000000070000000000000000",
         )
         for ((frame, wire) in golden) {
             assertEquals(wire, hex(AgentProtocol.encode(frame)), "encode $frame")

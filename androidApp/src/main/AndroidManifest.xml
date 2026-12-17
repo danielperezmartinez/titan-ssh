@@ -83,6 +83,12 @@
             android:enabled="${stableConfigProviderEnabled}"
             android:exported="true"
             android:permission="io.github.danielperezmartinez.titanssh.permission.READ_STABLE_CONFIG" />
+        <!-- The last image copied in a remote app, for the app it is pasted in (ADR-0038). -->
+        <provider
+            android:name="io.github.danielperezmartinez.titanssh.terminal.ClipboardImageProvider"
+            android:authorities="${applicationId}.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <meta-data
             android:name="io.github.danielperezmartinez.titanssh.STABLE_APP_ID"
             android:value="${stableAppId}" />

@@ -10,10 +10,23 @@ package io.github.danielperezmartinez.titanssh.terminal
  */
 object AppsCodec {
     /** The remote apps protocol version this client speaks. */
-    const val VERSION = 5
+    const val VERSION = 6
 
     /** The first version whose agent understands [AppsFrame.Hide]. */
     const val HIDE_VERSION = 5
+
+    /** The first version whose agent takes and gives images of the clipboard. */
+    const val CLIP_IMAGE_VERSION = 6
+
+    /** What a clipboard holds, as bits ([AppsFrame.ClipOffer.kinds], [AppsFrame.ClipGet.kind]). */
+    const val CLIP_TEXT = 1
+    const val CLIP_IMAGE = 2
+
+    /** The biggest PNG that goes between the clipboards, in bytes. */
+    const val MAX_CLIP_IMAGE = 32 * 1024 * 1024
+
+    /** The most bytes of an [AppsFrame.ClipData]. */
+    const val CLIP_PIECE = 256 * 1024
 
     /** APPS_HIDE flag: the host's key had the windows on the monitors. */
     const val HIDE_SHOWN = 1
@@ -21,7 +34,7 @@ object AppsCodec {
     /** APPS_HELLO flag (version 2 on): the host's pointer follows a plain hover over the focused window. */
     const val HELLO_HOVER = 1
 
-    /** APPS_HELLO flag: text goes between the two clipboards (ADR-0036). */
+    /** APPS_HELLO flag: text, and images from version 6 on, go between the two clipboards (ADR-0036, ADR-0038). */
     const val HELLO_CLIPBOARD = 2
 
     /** [AppsFrame.Ready.flags]: the clipboards are shared. */
@@ -67,6 +80,7 @@ object AppsCodec {
             AgentProtocol.Type.APPS_SCREEN -> 10
             AgentProtocol.Type.APPS_HIDE -> 5
             AgentProtocol.Type.APPS_SHOWN -> 1
+            AgentProtocol.Type.APPS_CLIP_DATA -> 12
             AgentProtocol.Type.APPS_WINDOW_GONE, AgentProtocol.Type.APPS_FOCUS,
             AgentProtocol.Type.APPS_CLOSE, AgentProtocol.Type.APPS_SHAPE -> 4
             else -> 0
@@ -125,8 +139,15 @@ object AppsCodec {
             )
             AgentProtocol.Type.APPS_ACTION -> AppsFrame.Action(window, p[4].toInt() and 0xFF)
             AgentProtocol.Type.APPS_READY -> AppsFrame.Ready(p[0].toInt() and 0xFF, p[1].toInt() and 0xFF)
-            AgentProtocol.Type.APPS_CLIP_OFFER -> AppsFrame.ClipOffer
-            AgentProtocol.Type.APPS_CLIP_GET -> AppsFrame.ClipGet
+            AgentProtocol.Type.APPS_CLIP_OFFER -> AppsFrame.ClipOffer(
+                kinds = if (p.isEmpty()) 0 else p[0].toInt() and 0xFF,
+                id = if (p.size >= 9) u32(p, 1) else 0,
+                total = if (p.size >= 9) u32(p, 5) else 0,
+            )
+            AgentProtocol.Type.APPS_CLIP_GET ->
+                if (p.size >= 9) AppsFrame.ClipGet(p[0].toInt() and 0xFF, u32(p, 1), u32(p, 5)) else AppsFrame.ClipGet()
+            AgentProtocol.Type.APPS_CLIP_DATA ->
+                AppsFrame.ClipData(u32(p, 0), u32(p, 4), u32(p, 8), p.copyOfRange(12, p.size))
             AgentProtocol.Type.APPS_CLIP_TEXT -> AppsFrame.ClipText(p.decodeToString())
             AgentProtocol.Type.APPS_SCREEN -> AppsFrame.Screen(window, u16(p, 4), u16(p, 6), u16(p, 8))
             AgentProtocol.Type.APPS_HIDE -> AppsFrame.Hide(
@@ -184,7 +205,18 @@ object AppsCodec {
         }
         is AppsFrame.Action -> window(f.window) + f.action.toByte()
         is AppsFrame.Ready -> byteArrayOf(f.version.toByte(), f.flags.toByte())
-        AppsFrame.ClipOffer, AppsFrame.ClipGet -> ByteArray(0)
+        is AppsFrame.ClipOffer -> when {
+            f.kinds == 0 -> ByteArray(0)
+            f.total == 0L -> byteArrayOf(f.kinds.toByte())
+            else -> ByteArray(9).also { it[0] = f.kinds.toByte(); putU32(it, 1, f.id); putU32(it, 5, f.total) }
+        }
+        is AppsFrame.ClipGet ->
+            if (f.kind == 0) ByteArray(0)
+            else ByteArray(9).also { it[0] = f.kind.toByte(); putU32(it, 1, f.id); putU32(it, 5, f.from) }
+        is AppsFrame.ClipData -> ByteArray(12 + f.bytes.size).also {
+            putU32(it, 0, f.id); putU32(it, 4, f.total); putU32(it, 8, f.from)
+            f.bytes.copyInto(it, 12)
+        }
         is AppsFrame.ClipText -> f.text.encodeToByteArray()
         is AppsFrame.Screen -> ByteArray(10).also {
             putU32(it, 0, f.window); putU16(it, 4, f.width); putU16(it, 6, f.height); putU16(it, 8, f.scale)
@@ -350,13 +382,21 @@ sealed interface AppsFrame : AgentFrame {
         override val type get() = AgentProtocol.Type.APPS_READY
     }
 
-    /** Client → agent: something new was copied on the client; the host's clipboard is it from now on. */
-    data object ClipOffer : AppsFrame {
+    /**
+     * Client → agent: something new was copied on the client; the host's clipboard is it from now on.
+     * [kinds] are `AppsCodec.CLIP_*` bits, 0 (text) for an agent before version 6. Agent → client
+     * (version 6 on): the image [id] of [total] bytes was copied in a published app.
+     */
+    data class ClipOffer(val kinds: Int = 0, val id: Long = 0, val total: Long = 0) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_CLIP_OFFER
     }
 
-    /** Agent → client: an app of the host is pasting what the client offered. */
-    data object ClipGet : AppsFrame {
+    /**
+     * Whoever pastes asks for the content: the client's text (a [kind] of 0), or the piece of the image
+     * [id] that starts at [from] (version 6 on), once the one before is here. The [id] is the offer's for
+     * an image of the host, and the agent's own, new in each paste, for one of the client.
+     */
+    data class ClipGet(val kind: Int = 0, val id: Long = 0, val from: Long = 0) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_CLIP_GET
     }
 
@@ -368,6 +408,17 @@ sealed interface AppsFrame : AgentFrame {
 
         // Never the text: it may be a password, and this ends up in logs.
         override fun toString() = "ClipText(${text.length} chars)"
+    }
+
+    /** The answer to [ClipGet] of an image, a PNG of [total] bytes: those [from] there on. A [total] of 0: there is none. */
+    class ClipData(val id: Long, val total: Long, val from: Long, val bytes: ByteArray) : AppsFrame {
+        override val type get() = AgentProtocol.Type.APPS_CLIP_DATA
+        override fun equals(other: Any?) =
+            other is ClipData && id == other.id && total == other.total && from == other.from && bytes.contentEquals(other.bytes)
+        override fun hashCode() = 31 * id.hashCode() + from.hashCode()
+
+        // Never the image, as with the text.
+        override fun toString() = "ClipData(id=$id, total=$total, from=$from, ${bytes.size} bytes)"
     }
 
     /**

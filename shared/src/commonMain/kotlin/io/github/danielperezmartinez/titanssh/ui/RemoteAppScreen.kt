@@ -65,6 +65,8 @@ import io.github.danielperezmartinez.titanssh.terminal.AppsCodec
 import io.github.danielperezmartinez.titanssh.terminal.AppsFrame
 import io.github.danielperezmartinez.titanssh.terminal.InputKeys
 import io.github.danielperezmartinez.titanssh.terminal.KeyBar
+import io.github.danielperezmartinez.titanssh.terminal.KeyBarAction
+import io.github.danielperezmartinez.titanssh.terminal.MousepadTyping
 import io.github.danielperezmartinez.titanssh.terminal.RemoteAppWindow
 import io.github.danielperezmartinez.titanssh.terminal.SessionTab
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
@@ -310,7 +312,12 @@ fun RemoteAppScreen(
             sticky = typing.sticky,
             onKey = { pressed ->
                 lastInput = windowClock()
-                typing.press(pressed) { clipboard.getText()?.text }
+                if (pressed.action == KeyBarAction.Paste && apps.clipboard?.hasImageOnly() == true) {
+                    // It was offered to the host on entering: its app takes it from there.
+                    MousepadTyping.typed("v", InputKeys.MOD_CTRL).forEach(tab::sendInput)
+                } else {
+                    typing.press(pressed) { clipboard.getText()?.text }
+                }
             },
             onConfigure = null,
             keyboardVisible = keyboardVisible,

@@ -184,7 +184,7 @@ class RemoteApps(
                 clipboard?.receive(frame)
             }
             is AppsFrame.Shown -> _shownOnHost.value = frame.shown
-            is AppsFrame.ClipGet, is AppsFrame.ClipText -> clipboard?.receive(frame)
+            is AppsFrame.ClipGet, is AppsFrame.ClipText, is AppsFrame.ClipOffer, is AppsFrame.ClipData -> clipboard?.receive(frame)
             is AgentFrame.CursorShape -> cursorShape(frame)
             is AppsFrame.Window -> window(frame)
             is AppsFrame.WindowGone -> {

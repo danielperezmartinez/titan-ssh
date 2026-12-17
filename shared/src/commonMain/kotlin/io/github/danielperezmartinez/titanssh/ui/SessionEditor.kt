@@ -339,7 +339,7 @@ private fun SessionForm(
                 Gap()
                 TitanCheck("Compartir el portapapeles", appsClipboard, onCheckedChange = onAppsClipboard)
                 Caption(
-                    "Solo texto. Lo que copias en estas apps llega a este dispositivo, y lo que copias aquí solo viaja " +
+                    "Texto e imágenes. Lo que copias en estas apps llega a este dispositivo, y lo que copias aquí solo viaja " +
                         "al destino cuando lo pegas en ellas. Se aplica al volver a abrir la sesión.",
                 )
                 SectionHeader("Organización")

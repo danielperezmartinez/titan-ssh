@@ -29,7 +29,7 @@ class AppsTransport(
     private val apps: List<String>,
     /** Whether the host's pointer follows a plain hover over the focused window. */
     private val hover: Boolean,
-    /** Whether text goes between the two clipboards. */
+    /** Whether text and images go between the two clipboards. */
     private val clipboard: Boolean,
     /** Called once the agent answers, on the reader: it must not block. */
     private val onReady: () -> Unit,

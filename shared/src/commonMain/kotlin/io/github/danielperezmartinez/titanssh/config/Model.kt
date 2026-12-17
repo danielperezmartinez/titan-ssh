@@ -360,8 +360,8 @@ data class AppsSettings(
      */
     val hover: Boolean = true,
     /**
-     * Whether text goes between this device's clipboard and the host's
-     * (ADR-0036): what is copied in the session's windows comes here, and what
+     * Whether text and images go between this device's clipboard and the
+     * host's (ADR-0036, ADR-0038): what is copied in the session's windows comes here, and what
      * is copied here goes only when it is pasted in them.
      */
     val clipboard: Boolean = true,

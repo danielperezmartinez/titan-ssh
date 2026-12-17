@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.time.Duration.Companion.seconds
@@ -21,11 +22,30 @@ class RemoteClipboardTest {
 
         fun copy(s: String) {
             text = s
+            image = ClipImage.None
             origin = null
             copies++
         }
 
-        override fun state() = text?.let { ClipState(copies.toString(), origin) }
+        var image: ClipImage = ClipImage.None
+
+        fun copyImage(i: ClipImage) {
+            text = null
+            image = i
+            origin = null
+            copies++
+        }
+
+        override fun state(): ClipState? {
+            val kinds = (if (text != null) AppsCodec.CLIP_TEXT else 0) or (if (image != ClipImage.None) AppsCodec.CLIP_IMAGE else 0)
+            return if (kinds == 0) null else ClipState(copies.toString(), origin, kinds)
+        }
+        override fun readImage() = image.also { reads++ }
+        override fun writeImage(png: ByteArray, origin: String): Boolean {
+            copyImage(ClipImage.Png(png))
+            this.origin = origin
+            return true
+        }
         override fun read(): String? = text.also { reads++ }
         override fun write(text: String, origin: String) {
             copy(text)
@@ -56,12 +76,12 @@ class RemoteClipboardTest {
         c.focus(1, true)
         assertEquals(emptyList(), taken(), "before the agent is ready")
         c.receive(ready)
-        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer), taken())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer()), taken())
         c.focus(1, false)
         c.focus(2, true)
         assertEquals(emptyList(), taken(), "nothing new was copied")
         assertEquals(0, clip.reads)
-        c.receive(AppsFrame.ClipGet)
+        c.receive(AppsFrame.ClipGet())
         assertEquals(listOf<AgentFrame>(AppsFrame.ClipText("año")), taken())
     }
 
@@ -73,10 +93,10 @@ class RemoteClipboardTest {
         c.focus(1, true)
         c.focus(1, false)
         taken()
-        c.receive(AppsFrame.ClipGet)
+        c.receive(AppsFrame.ClipGet())
         assertEquals(listOf<AgentFrame>(AppsFrame.ClipText("para el host")), taken(), "offered already")
         clip.copy("contraseña")
-        c.receive(AppsFrame.ClipGet)
+        c.receive(AppsFrame.ClipGet())
         assertEquals(listOf<AgentFrame>(AppsFrame.ClipText("")), taken())
     }
 
@@ -93,7 +113,7 @@ class RemoteClipboardTest {
         a.focus(1, true)
         assertEquals(emptyList(), taken())
         b.focus(7, true)
-        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer), taken())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer()), taken())
     }
 
     @Test
@@ -122,7 +142,7 @@ class RemoteClipboardTest {
         taken()
         c.connecting()
         c.receive(ready)
-        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer), taken())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer()), taken())
         c.connecting()
         c.receive(AppsFrame.Ready(4, 0))
         assertEquals(emptyList(), taken())
@@ -135,9 +155,108 @@ class RemoteClipboardTest {
         c.receive(ready)
         c.focus(1, true)
         taken()
-        c.receive(AppsFrame.ClipGet)
+        c.receive(AppsFrame.ClipGet())
         assertEquals(listOf<AgentFrame>(AppsFrame.ClipText("")), taken())
         assertEquals(1, notices.size)
+    }
+
+    private val ready6 = AppsFrame.Ready(6, AppsCodec.READY_CLIPBOARD)
+
+    /** [n] bytes that start as a PNG of [width]×[height] does. */
+    private fun png(n: Int, width: Int = 4, height: Int = 3): ByteArray {
+        val head = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52)
+        fun be(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+        return (head + be(width) + be(height)).copyOf(n).also { for (i in 24 until n) it[i] = (i * 7).toByte() }
+    }
+
+    private fun image(from: Int = 0, id: Long = 5) = AppsFrame.ClipGet(AppsCodec.CLIP_IMAGE, id, from.toLong())
+
+    @Test
+    fun an_image_goes_in_the_pieces_the_host_asks_for() = runTest {
+        val c = session()
+        val png = png(AppsCodec.CLIP_PIECE + 10)
+        clip.copyImage(ClipImage.Png(png))
+        c.receive(ready6)
+        c.focus(1, true)
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer(AppsCodec.CLIP_IMAGE)), taken())
+        assertEquals(0, clip.reads)
+        c.receive(image())
+        val one = taken().single() as AppsFrame.ClipData
+        clip.copy("otra cosa")
+        c.receive(image(one.bytes.size))
+        val two = taken().single() as AppsFrame.ClipData
+        assertContentEquals(png, one.bytes + two.bytes)
+        assertEquals(png.size.toLong(), two.total)
+        assertEquals(1, clip.reads, "read once, at the first piece")
+        c.receive(image(id = 6))
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipData(6, 0, 0, ByteArray(0))), taken(), "no image any more")
+    }
+
+    @Test
+    fun an_older_agent_is_offered_only_text() = runTest {
+        val c = session()
+        clip.copyImage(ClipImage.Png(png(40)))
+        c.receive(ready)
+        c.focus(1, true)
+        assertEquals(emptyList(), taken())
+    }
+
+    @Test
+    fun an_image_too_big_is_told_not_sent() = runTest {
+        val c = session()
+        clip.copyImage(ClipImage.TooBig)
+        c.receive(ready6)
+        c.focus(1, true)
+        taken()
+        c.receive(image())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipData(5, 0, 0, ByteArray(0))), taken())
+        assertEquals(1, notices.size)
+    }
+
+    @Test
+    fun an_image_of_the_host_is_asked_for_and_kept_here() = runTest {
+        val c = session()
+        val png = png(100)
+        c.receive(ready6)
+        c.receive(AppsFrame.ClipOffer(AppsCodec.CLIP_IMAGE, 3, 100))
+        assertEquals(emptyList(), taken(), "nobody is in the windows")
+        c.focus(1, true)
+        c.receive(AppsFrame.ClipOffer(AppsCodec.CLIP_IMAGE, 4, 100))
+        assertEquals(listOf<AgentFrame>(image(0, 4)), taken())
+        c.receive(AppsFrame.ClipData(3, 100, 0, png)) // of another
+        c.receive(AppsFrame.ClipData(4, 100, 0, png.copyOf(60)))
+        assertEquals(listOf<AgentFrame>(image(60, 4)), taken())
+        c.receive(AppsFrame.ClipData(4, 100, 60, png.copyOfRange(60, 100)))
+        assertContentEquals(png, (clip.image as ClipImage.Png).bytes)
+        c.focus(1, false)
+        c.focus(1, true)
+        assertEquals(emptyList(), taken(), "it does not go back")
+    }
+
+    @Test
+    fun a_text_copied_after_an_image_wins() = runTest {
+        val c = session()
+        c.receive(ready6)
+        c.focus(1, true)
+        c.receive(AppsFrame.ClipOffer(AppsCodec.CLIP_IMAGE, 4, 100))
+        c.receive(AppsFrame.ClipText("después"))
+        c.receive(AppsFrame.ClipData(4, 100, 0, png(100)))
+        assertEquals("después", clip.text)
+    }
+
+    @Test
+    fun an_image_that_unfolds_to_too_much_is_refused() = runTest {
+        val c = session()
+        c.receive(ready6)
+        c.focus(1, true)
+        c.receive(AppsFrame.ClipOffer(AppsCodec.CLIP_IMAGE, 4, 100))
+        c.receive(AppsFrame.ClipData(4, 100, 0, png(100, 60_000, 60_000)))
+        assertEquals(ClipImage.None, clip.image)
+        assertEquals(1, notices.size)
+        // More than the protocol takes.
+        taken()
+        c.receive(AppsFrame.ClipOffer(AppsCodec.CLIP_IMAGE, 5, AppsCodec.MAX_CLIP_IMAGE + 1L))
+        assertEquals(emptyList(), taken())
     }
 
     @Test
