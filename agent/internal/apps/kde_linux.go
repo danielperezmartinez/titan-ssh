@@ -18,6 +18,7 @@ import (
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/pipewire"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
 	"golang.org/x/sys/unix"
@@ -142,19 +143,37 @@ func (k *KDE) Windows() []Window {
 	return out
 }
 
-func (k *KDE) ShareClipboard(limit int, want func() bool, got func(text string, whole bool)) error {
-	c, err := k.kw.Clipboard(limit, want, got)
+func (k *KDE) ShareClipboard(u ClipUser) error {
+	c, err := k.kw.Clipboard(wayland.ClipUser{
+		MaxText: protocol.MaxClipText, MaxImage: protocol.MaxClipImage,
+		Want: func(kind wayland.ClipKind) bool { return u.Want(clipBit(kind)) },
+		Got:  func(kind wayland.ClipKind, data []byte, whole bool) { u.Got(clipBit(kind), data, whole) },
+	})
 	if err == nil {
 		k.clip = c
 	}
 	return err
 }
 
-func (k *KDE) OfferClipboard(read func() string) error {
+func (k *KDE) OfferClipboard(kinds uint8, read func(kind uint8) []byte) error {
 	if k.clip == nil {
 		return wayland.ErrNoClipboard
 	}
-	return k.clip.Offer(read)
+	var ks []wayland.ClipKind
+	for _, kind := range []wayland.ClipKind{wayland.ClipText, wayland.ClipImage} {
+		if kinds&clipBit(kind) != 0 {
+			ks = append(ks, kind)
+		}
+	}
+	return k.clip.Offer(ks, func(kind wayland.ClipKind) []byte { return read(clipBit(kind)) })
+}
+
+// clipBit is kind as the protocol says it.
+func clipBit(kind wayland.ClipKind) uint8 {
+	if kind == wayland.ClipImage {
+		return protocol.ClipImage
+	}
+	return protocol.ClipText
 }
 
 func (k *KDE) Changed() <-chan struct{} { return k.kw.Changed() }

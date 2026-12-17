@@ -48,12 +48,23 @@ import (
 //	APPS_READY        version u8, flags u8           agent -> client (version 4): the answer to APPS_HELLO;
 //	                                                 the client sends the frames below only after it. flags
 //	                                                 as AppsReady*
-//	APPS_CLIP_OFFER   empty                          client -> agent: the client's clipboard has new text. It
-//	                                                 becomes the host's, without the text itself
-//	APPS_CLIP_GET     empty                          agent -> client: an app of the host is pasting it
+//	APPS_CLIP_OFFER   [kinds u8 from version 6],     client -> agent: the client's clipboard has something
+//	                  [id u32, total u32]            new, of these kinds (Clip*; empty is text). It becomes
+//	                                                 the host's, without its content. agent -> client
+//	                                                 (version 6), with id and total: an image of that many
+//	                                                 bytes was copied in a window of a published app
+//	APPS_CLIP_GET     [kind u8, id u32, from u32     whoever pastes asks for the content; empty is the
+//	                  from version 6]                client's text. An image goes in pieces, each asked for
+//	                                                 once the one before is here, so that it never holds
+//	                                                 back the windows or the input. id is the offer's for
+//	                                                 an image of the host, and the agent's own, new in
+//	                                                 each paste, for one of the client
 //	APPS_CLIP_TEXT    text (UTF-8)                   client -> agent: the answer to APPS_CLIP_GET, empty if
 //	                                                 there is none to give; agent -> client: text copied in
 //	                                                 a window of a published app. At most MaxClipText
+//	APPS_CLIP_DATA    id u32, total u32, from u32,   the answer to APPS_CLIP_GET of an image (version 6): its
+//	                  bytes                          bytes from there on, at most ClipPiece. It is a PNG of
+//	                                                 at most MaxClipImage. total 0: there is none to give
 //	APPS_SCREEN       window u32, w u16, h u16,      client -> agent: show the window on a screen of its own
 //	                  scale u16                      that nobody sees, its client area w×h logical pixels
 //	                                                 drawn at scale 120ths; w 0 puts it back where it was
@@ -65,14 +76,15 @@ import (
 //	                                                 those windows to the monitors (1) or hid them again (0)
 
 // AppsVersion is the remote apps protocol version this side speaks.
-const AppsVersion = 5
+const AppsVersion = 6
 
 // APPS_HELLO flags (version 2 on).
 const (
 	// AppsHover: the host's pointer follows a plain hover over the window
 	// with the focus, not only presses, drags and scrolls.
 	AppsHover uint8 = 1 << 0
-	// AppsClipboard: text goes between the two clipboards.
+	// AppsClipboard: text goes between the two clipboards, and images from
+	// version 6 on.
 	AppsClipboard uint8 = 1 << 1
 )
 
@@ -92,6 +104,19 @@ const (
 
 // MaxClipText bounds the text that goes between the clipboards.
 const MaxClipText = 1024 * 1024
+
+// What a clipboard holds, as bits.
+const (
+	ClipText  uint8 = 1 << 0
+	ClipImage uint8 = 1 << 1
+)
+
+const (
+	// MaxClipImage bounds the PNG that goes between the clipboards.
+	MaxClipImage = 32 * 1024 * 1024
+	// ClipPiece bounds the bytes of an APPS_CLIP_DATA.
+	ClipPiece = 256 * 1024
+)
 
 // ScaleUnit is what APPS_SIZE and APPS_SCREEN call a scale of 1, as
 // Wayland's fractional scales.
@@ -122,7 +147,7 @@ const (
 // Rect is a rectangle of a window's frame, in pixels.
 type Rect struct{ X, Y, W, H int }
 
-func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsShown }
+func isApps(t Type) bool { return t >= TypeAppsHello && t <= TypeAppsClipData }
 
 func encodeApps(f Frame) []byte {
 	be := binary.BigEndian
@@ -139,6 +164,22 @@ func encodeApps(f Frame) []byte {
 		return append([]byte{f.Version, f.Quality}, f.Bytes...)
 	case TypeAppsCatalog, TypeAppsLaunch, TypeAppsClipText:
 		return append([]byte(nil), f.Bytes...)
+	case TypeAppsClipOffer:
+		switch {
+		case f.Flags == 0:
+			return nil
+		case f.Total == 0:
+			return []byte{f.Flags}
+		}
+		return be.AppendUint32(be.AppendUint32([]byte{f.Flags}, f.Seq), f.Total)
+	case TypeAppsClipGet:
+		if f.Flags == 0 {
+			return nil
+		}
+		return be.AppendUint32(be.AppendUint32([]byte{f.Flags}, f.Seq), f.From)
+	case TypeAppsClipData:
+		b := be.AppendUint32(be.AppendUint32(be.AppendUint32(nil, f.Seq), f.Total), f.From)
+		return append(b, f.Bytes...)
 	case TypeAppsReady:
 		return []byte{f.Version, f.Flags}
 	case TypeAppsHide:
@@ -210,12 +251,12 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 		TypeAppsTile: 4 + 9, TypeAppsFrameEnd: 8, TypeAppsAck: 8, TypeAppsPointer: 8,
 		TypeAppsFocus: 4, TypeAppsClose: 4, TypeAppsResize: 8, TypeAppsShape: 4, TypeAppsAction: 5,
 		TypeAppsReady: 2, TypeAppsScreen: 10,
-		TypeAppsHide: 5, TypeAppsShown: 1,
+		TypeAppsHide: 5, TypeAppsShown: 1, TypeAppsClipData: 12,
 	}[f.Type]
 	if len(p) < need {
 		return f, io.ErrUnexpectedEOF
 	}
-	if need >= 4 && f.Type != TypeAppsHide {
+	if need >= 4 && f.Type != TypeAppsHide && f.Type != TypeAppsClipData {
 		f.Window = be.Uint32(p)
 	}
 	switch f.Type {
@@ -226,6 +267,20 @@ func decodeApps(f Frame, p []byte) (Frame, error) {
 			f.Flags, rest = rest[0], rest[1:]
 		}
 		f.Bytes = append([]byte(nil), rest...)
+	case TypeAppsClipOffer:
+		if len(p) >= 1 {
+			f.Flags = p[0]
+		}
+		if len(p) >= 9 {
+			f.Seq, f.Total = be.Uint32(p[1:]), be.Uint32(p[5:])
+		}
+	case TypeAppsClipGet:
+		if len(p) >= 9 {
+			f.Flags, f.Seq, f.From = p[0], be.Uint32(p[1:]), be.Uint32(p[5:])
+		}
+	case TypeAppsClipData:
+		f.Seq, f.Total, f.From = be.Uint32(p), be.Uint32(p[4:]), be.Uint32(p[8:])
+		f.Bytes = append([]byte(nil), p[12:]...)
 	case TypeAppsReady:
 		f.Version, f.Flags = p[0], p[1]
 	case TypeAppsHide:

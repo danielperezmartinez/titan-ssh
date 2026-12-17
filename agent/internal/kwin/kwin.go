@@ -135,8 +135,8 @@ func (c *Conn) Close() error { return c.wl.Close() }
 
 // Clipboard shares the desktop's clipboard: see wayland.NewClipboard. What
 // is copied and typed through the same connection keeps its order.
-func (c *Conn) Clipboard(limit int, want func() bool, got func(text string, whole bool)) (*wayland.Clipboard, error) {
-	return wayland.NewClipboard(c.wl, limit, want, got)
+func (c *Conn) Clipboard(user wayland.ClipUser) (*wayland.Clipboard, error) {
+	return wayland.NewClipboard(c.wl, user)
 }
 
 // Screens are the monitors' places in the desktop, in logical pixels.

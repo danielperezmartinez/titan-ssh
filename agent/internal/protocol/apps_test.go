@@ -42,6 +42,11 @@ var appsGolden = []struct {
 	{Frame{Type: TypeAppsScreen, Window: 9, Width: 412, Height: 900, Scale: 315}, "2b0000000a00000009019c0384013b"},
 	{Frame{Type: TypeAppsHide, Width: 2560, Height: 1440, Flags: HideShown, Bytes: []byte("a\nb")}, "2c000000080a0005a001610a62"},
 	{Frame{Type: TypeAppsShown, Flags: 1}, "2d0000000101"},
+	{Frame{Type: TypeAppsClipOffer, Flags: ClipText | ClipImage}, "280000000103"},
+	{Frame{Type: TypeAppsClipOffer, Flags: ClipImage, Seq: 7, Total: 300000}, "28000000090200000007000493e0"},
+	{Frame{Type: TypeAppsClipGet, Flags: ClipImage, Seq: 7, From: 262144}, "29000000090200000007" + "00040000"},
+	{Frame{Type: TypeAppsClipData, Seq: 7, Total: 3, From: 1, Bytes: []byte{8, 9}}, "2e0000000e0000000700000003000000010809"},
+	{Frame{Type: TypeAppsClipData, Seq: 7}, "2e0000000c000000070000000000000000"},
 }
 
 func TestAppsFramesGolden(t *testing.T) {
@@ -67,7 +72,7 @@ func TestAppsFramesGolden(t *testing.T) {
 func TestAppsFramesTooShort(t *testing.T) {
 	for _, typ := range []Type{TypeAppsHello, TypeAppsWindow, TypeAppsWindowGone, TypeAppsSize, TypeAppsTile,
 		TypeAppsFrameEnd, TypeAppsAck, TypeAppsPointer, TypeAppsFocus, TypeAppsClose, TypeAppsResize, TypeAppsAction,
-		TypeAppsReady, TypeAppsScreen, TypeAppsHide} {
+		TypeAppsReady, TypeAppsScreen, TypeAppsHide, TypeAppsClipData} {
 		if _, err := (&Decoder{}).Feed([]byte{byte(typ), 0, 0, 0, 1, 0}); err == nil {
 			t.Errorf("type %d accepted a 1-byte payload", typ)
 		}

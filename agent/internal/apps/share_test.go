@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,31 +15,45 @@ import (
 type shareBackend struct {
 	*fakeBackend
 	smu   sync.Mutex
-	want  func() bool
-	got   func(string, bool)
-	read  func() string
+	user  ClipUser
+	kinds uint8
+	give  func(uint8) []byte
 	calls []string
 	fail  bool
 }
 
-func (b *shareBackend) ShareClipboard(_ int, want func() bool, got func(string, bool)) error {
+func (b *shareBackend) ShareClipboard(u ClipUser) error {
 	b.smu.Lock()
 	defer b.smu.Unlock()
-	b.want, b.got = want, got
+	b.user = u
 	return nil
 }
 
-func (b *shareBackend) OfferClipboard(read func() string) error {
+func (b *shareBackend) OfferClipboard(kinds uint8, read func(uint8) []byte) error {
 	b.smu.Lock()
 	defer b.smu.Unlock()
-	b.read = read
+	b.kinds, b.give = kinds, read
 	return nil
 }
 
+func (b *shareBackend) want() bool            { return b.user.Want(protocol.ClipText) }
+func (b *shareBackend) got(s string, ok bool) { b.user.Got(protocol.ClipText, []byte(s), ok) }
+
+// reader reads the offered text, nil before there is an offer.
 func (b *shareBackend) reader() func() string {
 	b.smu.Lock()
 	defer b.smu.Unlock()
-	return b.read
+	if b.give == nil {
+		return nil
+	}
+	give := b.give
+	return func() string { return string(give(protocol.ClipText)) }
+}
+
+func (b *shareBackend) offered() uint8 {
+	b.smu.Lock()
+	defer b.smu.Unlock()
+	return b.kinds
 }
 
 func (b *shareBackend) call(s string) { b.smu.Lock(); b.calls = append(b.calls, s); b.smu.Unlock() }
@@ -138,6 +153,111 @@ func TestCopiesOfOtherAppsStayOnTheHost(t *testing.T) {
 	c.until(protocol.TypeAppsReady, func(f protocol.Frame) bool { return f.Flags == 0 })
 	if b.want() {
 		t.Error("shares after the client stopped")
+	}
+}
+
+// testPNG is n bytes that start as a PNG does.
+func testPNG(n int) []byte {
+	b := append([]byte(nil), pngHeader...)
+	for len(b) < n {
+		b = append(b, byte(len(b)*7))
+	}
+	return b
+}
+
+func TestImageOfTheClientGoesInPiecesWhenPasted(t *testing.T) {
+	b := &shareBackend{fakeBackend: newFakeBackend(konsole)}
+	c := startSession(t, b, "org.kde.konsole")
+	hello(c, 6, protocol.AppsClipboard)
+	c.until(protocol.TypeAppsReady, func(f protocol.Frame) bool { return f.Flags != 0 })
+	c.send(protocol.Frame{Type: protocol.TypeAppsClipOffer, Flags: protocol.ClipImage})
+	eventually(t, "offered", func() bool { return b.offered() == protocol.ClipImage })
+
+	pic := testPNG(2*protocol.ClipPiece + 100)
+	got := make(chan []byte, 2)
+	paste := func() { got <- b.give(protocol.ClipImage) }
+	go paste()
+	var id uint32
+	for from, n := 0, 0; from < len(pic); n++ {
+		f := c.until(protocol.TypeAppsClipGet, nil)
+		if f.Flags != protocol.ClipImage || int(f.From) != from || (id != 0 && f.Seq != id) {
+			t.Fatalf("asked for %+v, want from %d", f, from)
+		}
+		if n == 0 {
+			id = f.Seq
+			go paste() // another app, while it arrives: it is not asked for twice
+			time.Sleep(20 * time.Millisecond)
+		}
+		// Of another paste: ignored.
+		c.send(protocol.Frame{Type: protocol.TypeAppsClipData, Seq: id + 9, Total: 5, Bytes: []byte("other")})
+		end := min(from+protocol.ClipPiece, len(pic))
+		c.send(protocol.Frame{Type: protocol.TypeAppsClipData, Seq: id, Total: uint32(len(pic)), From: uint32(from), Bytes: pic[from:end]})
+		from = end
+	}
+	for range 2 {
+		if g := <-got; !bytes.Equal(g, pic) {
+			t.Errorf("pasted %d bytes, want %d", len(g), len(pic))
+		}
+	}
+	c.none(protocol.TypeAppsClipGet, 50*time.Millisecond)
+
+	// None to give, too big, and not an image.
+	for _, f := range []protocol.Frame{
+		{},
+		{Total: protocol.MaxClipImage + 1, Bytes: pngHeader},
+		{Total: 5, Bytes: []byte("hello")},
+		{Total: 5, Bytes: []byte("longer than told")},
+	} {
+		go paste()
+		f.Type, f.Seq = protocol.TypeAppsClipData, c.until(protocol.TypeAppsClipGet, nil).Seq
+		c.send(f)
+		if g := <-got; g != nil {
+			t.Errorf("%+v gave %d bytes", f, len(g))
+		}
+	}
+}
+
+func TestImageOfTheHostIsSentAsTheClientAsks(t *testing.T) {
+	win := konsole
+	win.Active = true
+	b := &shareBackend{fakeBackend: newFakeBackend(win)}
+	c := startSession(t, b, "org.kde.konsole")
+	hello(c, 5, protocol.AppsClipboard)
+	c.until(protocol.TypeAppsReady, func(f protocol.Frame) bool { return f.Flags != 0 })
+	if b.user.Want(protocol.ClipImage) || !b.user.Want(protocol.ClipText) {
+		t.Error("a client before version 6 takes text only")
+	}
+	hello(c, 6, protocol.AppsClipboard)
+	c.until(protocol.TypeAppsReady, nil)
+	if !b.user.Want(protocol.ClipImage) {
+		t.Fatal("the image is not wanted")
+	}
+	pic := testPNG(protocol.ClipPiece + 1)
+	b.user.Got(protocol.ClipImage, pic, true)
+	offer := c.until(protocol.TypeAppsClipOffer, nil)
+	if offer.Flags != protocol.ClipImage || int(offer.Total) != len(pic) {
+		t.Fatalf("offer = %+v", offer)
+	}
+	c.none(protocol.TypeAppsClipData, 50*time.Millisecond)
+	get := func(from int) protocol.Frame {
+		c.send(protocol.Frame{Type: protocol.TypeAppsClipGet, Flags: protocol.ClipImage, Seq: offer.Seq, From: uint32(from)})
+		return c.until(protocol.TypeAppsClipData, nil)
+	}
+	one := get(0)
+	two := get(len(one.Bytes))
+	if !bytes.Equal(append(one.Bytes, two.Bytes...), pic) {
+		t.Errorf("sent %d and %d bytes", len(one.Bytes), len(two.Bytes))
+	}
+	if f := get(0); f.Total != 0 {
+		t.Error("kept the image after it was sent")
+	}
+	// A newer copy takes its place.
+	b.user.Got(protocol.ClipImage, pic, true)
+	offer = c.until(protocol.TypeAppsClipOffer, nil)
+	b.got("text", true)
+	c.until(protocol.TypeAppsClipText, nil)
+	if f := get(0); f.Total != 0 {
+		t.Error("sent an image that is no longer the clipboard's")
 	}
 }
 

@@ -834,9 +834,13 @@ func (s *server) handle(f protocol.Frame) {
 	case protocol.TypeAppsHide:
 		s.onHide(f)
 	case protocol.TypeAppsClipOffer:
-		s.offerClip()
+		s.offerClip(f)
 	case protocol.TypeAppsClipText:
 		s.clip.answer(string(f.Bytes))
+	case protocol.TypeAppsClipGet:
+		s.sendImage(f)
+	case protocol.TypeAppsClipData:
+		s.imagePiece(f)
 	default:
 		s.handleInput(f)
 	}
@@ -878,7 +882,7 @@ func (s *server) onHello(f protocol.Frame) {
 	s.mu.Unlock()
 	if f.Version >= 4 {
 		ready := protocol.Frame{Type: protocol.TypeAppsReady, Version: protocol.AppsVersion}
-		if s.shareClip(f.Flags&protocol.AppsClipboard != 0) {
+		if s.shareClip(f.Flags&protocol.AppsClipboard != 0, f.Version >= 6) {
 			ready.Flags |= protocol.AppsReadyClipboard
 		}
 		if err := s.out.emit(ready); err != nil {

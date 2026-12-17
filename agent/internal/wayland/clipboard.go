@@ -19,7 +19,27 @@ import (
 // windows use the clipboard.
 var ErrNoClipboard = errors.New("wayland: the compositor has no data control protocol")
 
-// Clipboard shares the seat's clipboard (text only) through
+// ClipKind is a kind of content of the clipboard.
+type ClipKind uint8
+
+const (
+	ClipText  ClipKind = iota // UTF-8
+	ClipImage                 // a PNG
+)
+
+// ClipUser is who shares the clipboard.
+type ClipUser struct {
+	// MaxText and MaxImage bound what Got receives, in bytes.
+	MaxText, MaxImage int
+	// Want tells whether what was just copied is for Got. It runs on the
+	// reading goroutine.
+	Want func(ClipKind) bool
+	// Got receives a copy, on a goroutine of its own; whole is false, and
+	// data empty, when it is longer than the bound.
+	Got func(kind ClipKind, data []byte, whole bool)
+}
+
+// Clipboard shares the seat's clipboard (text and images) through
 // ext_data_control_v1, or wlr_data_control_unstable_v1, which has the same
 // messages. Neither needs a window or the focus.
 type Clipboard struct {
@@ -28,9 +48,7 @@ type Clipboard struct {
 	dev  uint32
 	mark string // a MIME type of its own, to know its offers when they come back
 
-	want  func() bool
-	limit int
-	got   func(text string, whole bool)
+	user ClipUser
 
 	mu     sync.Mutex
 	live   bool // past the selection that was there before
@@ -47,14 +65,20 @@ const (
 // textTypes are the MIME types of plain text, the best first.
 var textTypes = []string{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"}
 
-// clipTimeout bounds how long the other side of a paste may take.
-const clipTimeout = 5 * time.Second
+// imageType is the only image format shared: every toolkit offers it.
+const imageType = "image/png"
 
-// NewClipboard watches the clipboard: text copied from now on goes to got,
-// if want says so at that moment and nothing marks it as a secret; whole is
-// false, and text empty, when it is longer than limit. want runs on the
-// reading goroutine, got on its own.
-func NewClipboard(c *Conn, limit int, want func() bool, got func(text string, whole bool)) (*Clipboard, error) {
+// clipTimeout and clipImageTimeout bound how long the other side of a paste
+// may take; an app may have to compress the image first.
+const (
+	clipTimeout      = 5 * time.Second
+	clipImageTimeout = 20 * time.Second
+)
+
+// NewClipboard watches the clipboard: what is copied from now on goes to
+// user, if it wants it at that moment and nothing marks it as a secret. Of a
+// copy that is text and image, only the text.
+func NewClipboard(c *Conn, user ClipUser) (*Clipboard, error) {
 	g, ok := c.Find("ext_data_control_manager_v1")
 	if !ok {
 		if g, ok = c.Find("zwlr_data_control_manager_v1"); !ok {
@@ -70,7 +94,7 @@ func NewClipboard(c *Conn, limit int, want func() bool, got func(text string, wh
 		return nil, err
 	}
 	b := &Clipboard{c: c, mark: "application/x-titan-ssh-" + hex.EncodeToString(id[:]),
-		want: want, limit: limit, got: got, offers: map[uint32][]string{}}
+		user: user, offers: map[uint32][]string{}}
 	seat, _, err := c.Bind(sg, 1, nil)
 	if err != nil {
 		return nil, err
@@ -137,8 +161,13 @@ func (b *Clipboard) selection(id uint32) {
 	if !live || slices.Contains(mimes, b.mark) || slices.Contains(mimes, secretHint) {
 		return
 	}
-	i := slices.IndexFunc(textTypes, func(t string) bool { return slices.Contains(mimes, t) })
-	if i < 0 || !b.want() {
+	kind, mime, limit, timeout := ClipText, "", b.user.MaxText, clipTimeout
+	if i := slices.IndexFunc(textTypes, func(t string) bool { return slices.Contains(mimes, t) }); i >= 0 {
+		mime = textTypes[i]
+	} else if slices.Contains(mimes, imageType) {
+		kind, mime, limit, timeout = ClipImage, imageType, b.user.MaxImage, clipImageTimeout
+	}
+	if mime == "" || !b.user.Want(kind) {
 		return
 	}
 	var p [2]int
@@ -147,7 +176,7 @@ func (b *Clipboard) selection(id uint32) {
 	}
 	// The app that writes expects a pipe that blocks.
 	_ = unix.SetNonblock(p[1], false)
-	err := b.c.Request(id, 0, textTypes[i], Fd(p[1])) // receive
+	err := b.c.Request(id, 0, mime, Fd(p[1])) // receive
 	unix.Close(p[1])
 	r := os.NewFile(uintptr(p[0]), "clipboard")
 	if err != nil {
@@ -156,22 +185,29 @@ func (b *Clipboard) selection(id uint32) {
 	}
 	go func() {
 		defer r.Close()
-		_ = r.SetReadDeadline(time.Now().Add(clipTimeout))
-		data, err := io.ReadAll(io.LimitReader(r, int64(b.limit)+1))
+		_ = r.SetReadDeadline(time.Now().Add(timeout))
+		data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 		switch {
 		case err != nil || len(data) == 0:
-		case len(data) > b.limit:
-			b.got("", false)
+		case len(data) > limit:
+			b.user.Got(kind, nil, false)
 		default:
-			b.got(string(data), true)
+			b.user.Got(kind, data, true)
 		}
 	}()
 }
 
-// Offer makes the clipboard hold a text that read gives each time an app
-// pastes it, so it never has to be here before. It is marked as a secret:
-// the host's history does not keep it, nor asks for it.
-func (b *Clipboard) Offer(read func() string) error {
+// Offer makes the clipboard hold something of these kinds that read gives
+// each time an app pastes it, so it never has to be here before. It is marked
+// as a secret: the host's history does not keep it, nor asks for it.
+func (b *Clipboard) Offer(kinds []ClipKind, read func(ClipKind) []byte) error {
+	mimes := []string{b.mark, secretHint}
+	if slices.Contains(kinds, ClipImage) {
+		mimes = append(mimes, imageType)
+	}
+	if slices.Contains(kinds, ClipText) {
+		mimes = append(mimes, textTypes...)
+	}
 	var src uint32 // under mu
 	id, err := b.c.Create(func(op uint16, m *Message) {
 		switch op {
@@ -184,15 +220,17 @@ func (b *Clipboard) Offer(read func() string) error {
 			w := os.NewFile(uintptr(fd), "clipboard")
 			go func() {
 				defer w.Close()
-				text := ""
+				var data []byte
 				switch {
 				case mime == secretHint:
-					text = secretValue
+					data = []byte(secretValue)
+				case mime == imageType:
+					data = read(ClipImage)
 				case slices.Contains(textTypes, mime):
-					text = read()
+					data = read(ClipText)
 				}
 				_ = w.SetWriteDeadline(time.Now().Add(clipTimeout))
-				_, _ = io.WriteString(w, text)
+				_, _ = w.Write(data)
 			}()
 		case 1: // cancelled: something else was copied
 			b.mu.Lock()
@@ -208,7 +246,7 @@ func (b *Clipboard) Offer(read func() string) error {
 	b.mu.Lock()
 	src = id
 	b.mu.Unlock()
-	for _, t := range append([]string{b.mark, secretHint}, textTypes...) {
+	for _, t := range mimes {
 		if err := b.c.Request(id, 0, t); err != nil { // offer
 			return err
 		}

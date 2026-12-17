@@ -43,7 +43,7 @@ type win struct {
 func main() {
 	publish := flag.String("apps", "", "app ids to publish, comma separated")
 	catalog := flag.Bool("catalog", false, "print the host's catalog (without icons) and exit")
-	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), scroll:<app>,<x>,<y>,<120ths of a notch, > 0 up>, down, up, resize:<app>,<w>,<h>, screen:<app>,<w>,<h>,<scale in 120ths> (w 0 puts it back), copy:<s> (into the client's clipboard), ctrl:<code>, chord:<code>,<modifiers>, hide:<w>,<h>,<flags>,<app>... , close:<app>")
+	script := flag.String("script", "", "steps separated by ';': wait:<d>, launch:<id>, snap, focus:<app>, text:<s> (<app> may be @last, the newest window), key:<code>, click:<app>,<x>,<y>, move:<app>,<x>,<y> (no click), scroll:<app>,<x>,<y>,<120ths of a notch, > 0 up>, down, up, resize:<app>,<w>,<h>, screen:<app>,<w>,<h>,<scale in 120ths> (w 0 puts it back), copy:<s> (into the client's clipboard), copyimg:<PNG file> (the same, an image), ctrl:<code>, chord:<code>,<modifiers>, hide:<w>,<h>,<flags>,<app>... , close:<app>")
 	out := flag.String("out", ".", "directory for the PNG files")
 	quality := flag.Int("quality", 0, "0 lossless, 1..100 JPEG")
 	hover := flag.Bool("hover", true, "the host's pointer follows a plain hover")
@@ -242,8 +242,13 @@ func main() {
 			send(protocol.Frame{Type: protocol.TypeAppsHide, Width: atoi16(args[0]), Height: atoi16(args[1]), Flags: uint8(atoi16(args[2])), Bytes: []byte(strings.Join(args[3:], "\n"))})
 		case "copy":
 			// The client's clipboard from now on.
-			clipText = arg
-			send(protocol.Frame{Type: protocol.TypeAppsClipOffer})
+			clipText, clipImage = arg, nil
+			send(protocol.Frame{Type: protocol.TypeAppsClipOffer, Flags: protocol.ClipText})
+		case "copyimg":
+			data, err := os.ReadFile(arg)
+			check(err)
+			clipText, clipImage = "", data
+			send(protocol.Frame{Type: protocol.TypeAppsClipOffer, Flags: protocol.ClipImage})
 		case "ctrl":
 			code, err := strconv.Atoi(arg)
 			check(err)
@@ -313,10 +318,31 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 	case protocol.TypeAppsReady:
 		logf("ready version %d flags %d", f.Version, f.Flags)
 	case protocol.TypeAppsClipGet:
-		logf("the host pastes")
+		logf("the host pastes kind=%d id=%d from=%d", f.Flags, f.Seq, f.From)
+		if f.Flags == protocol.ClipImage {
+			d := protocol.Frame{Type: protocol.TypeAppsClipData, Seq: f.Seq, From: f.From}
+			if from := int(f.From); from < len(clipImage) {
+				d.Total = uint32(len(clipImage))
+				d.Bytes = clipImage[from:min(from+protocol.ClipPiece, len(clipImage))]
+			}
+			send(d)
+			return
+		}
 		send(protocol.Frame{Type: protocol.TypeAppsClipText, Bytes: []byte(clipText)})
 	case protocol.TypeAppsClipText:
 		logf("copied on the host: %q", f.Bytes)
+	case protocol.TypeAppsClipOffer:
+		logf("image copied on the host: id=%d, %d bytes", f.Seq, f.Total)
+		hostImage = nil
+		send(protocol.Frame{Type: protocol.TypeAppsClipGet, Flags: protocol.ClipImage, Seq: f.Seq})
+	case protocol.TypeAppsClipData:
+		hostImage = append(hostImage, f.Bytes...)
+		if f.Total > 0 && len(hostImage) < int(f.Total) {
+			send(protocol.Frame{Type: protocol.TypeAppsClipGet, Flags: protocol.ClipImage, Seq: f.Seq, From: uint32(len(hostImage))})
+			return
+		}
+		name := filepath.Join(cursorDir, "clipboard.png")
+		logf("image of the host: %d bytes in %s (%v)", len(hostImage), name, os.WriteFile(name, hostImage, 0o600))
 	case protocol.TypeAppsShown:
 		logf("shown on the host: %d", f.Flags)
 	case protocol.TypeAppsNotice:
@@ -326,6 +352,9 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 
 // clipText is the probe's clipboard (a test text), given when the host pastes.
 var clipText string
+
+// clipImage is the same for an image, and hostImage the host's as it arrives.
+var clipImage, hostImage []byte
 
 // cursorDir is where the pointer's images are saved, and cursors counts them.
 var (

@@ -86,6 +86,7 @@ const (
 	TypeAppsScreen     Type = 43 // client -> agent
 	TypeAppsHide       Type = 44 // client -> agent
 	TypeAppsShown      Type = 45 // agent -> client
+	TypeAppsClipData   Type = 46 // both
 )
 
 // ErrUnknownType and ErrFrameTooLarge are protocol violations from a peer.
@@ -163,6 +164,9 @@ type Frame struct {
 	ContentX, ContentY, ContentW, ContentH int
 	// AppsSize, AppsScreen: pixels per logical pixel, in 120ths (0 = not told).
 	Scale uint16
+	// AppsClipOffer, AppsClipGet, AppsClipData: the image's size, and where
+	// in it a piece starts. Seq names the image and Flags says what is meant.
+	Total, From uint32
 	// AppsShape: the popups outside the client area, in frame pixels.
 	Rects []Rect
 }
