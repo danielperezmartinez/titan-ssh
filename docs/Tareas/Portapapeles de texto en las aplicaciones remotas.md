@@ -1,15 +1,15 @@
 ---
 Nombre: 'Portapapeles de texto en las aplicaciones remotas'
-Estado: 'En curso'
-Estado desde: 2026-12-16
-Resumen: 'Copiar texto en una app remota y pegarlo en el cliente, y al revés. Hecho y probado en Android y en la app de escritorio de Linux contra KDE Wayland; falta subirlo y la prueba del usuario, también desde Windows.'
+Estado: 'Por probar'
+Estado desde: 2026-12-18
+Resumen: 'Copiar texto en una app remota y pegarlo en el cliente, y al revés. Hecho y probado en Android y en la app de escritorio de Linux contra KDE Wayland; falta la prueba del usuario, también desde Windows.'
 Decisiones: '[[ADR-0036 Portapapeles y pantalla propia en las aplicaciones remotas]]'
 Bloqueada: []
-Prueba: ''
+Prueba: 'Copiar y pegar texto con acentos y varias líneas entre Windows (o Android) y una app remota, en los dos sentidos'
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-16T08:22:13+01:00
-Última modificación: 2026-12-17T18:30:00+01:00
+Última modificación: 2026-12-18T10:00:00+01:00
 ---
 
 # Portapapeles de texto en las aplicaciones remotas
