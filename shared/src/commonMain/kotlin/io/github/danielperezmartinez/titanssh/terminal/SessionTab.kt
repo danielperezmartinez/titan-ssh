@@ -469,6 +469,9 @@ class SessionTab(
     /** The tab's SSH connection while it has one; a file browser opened from it borrows it. */
     val liveSession: StateFlow<SshSession?> = _liveSession.asStateFlow()
 
+    /** Pasting images and files on the line: they go by SFTP and their paths are written ([TerminalPaste]). */
+    val paste: TerminalPaste by lazy { TerminalPaste(liveSession, ::sendBytes, { snapshot.value.bracketedPaste }) }
+
     /** The connection a file browser borrows from another tab, while it does. */
     private val borrowedSession = MutableStateFlow<SshSession?>(null)
 

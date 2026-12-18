@@ -53,6 +53,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -79,10 +80,12 @@ import io.github.danielperezmartinez.titanssh.config.SessionScript
 import io.github.danielperezmartinez.titanssh.config.listensOnNetwork
 import io.github.danielperezmartinez.titanssh.terminal.AgentDiagnostics
 import io.github.danielperezmartinez.titanssh.terminal.ChangedHostKey
+import io.github.danielperezmartinez.titanssh.terminal.ClipboardPaste
 import io.github.danielperezmartinez.titanssh.terminal.ConnectionQuality
 import io.github.danielperezmartinez.titanssh.terminal.EffectiveLevel
 import io.github.danielperezmartinez.titanssh.terminal.KeyBarAction
 import io.github.danielperezmartinez.titanssh.terminal.KeyBarKey
+import io.github.danielperezmartinez.titanssh.terminal.PasteNotice
 import io.github.danielperezmartinez.titanssh.terminal.QualityGrade
 import io.github.danielperezmartinez.titanssh.terminal.ResilienceStatus
 import io.github.danielperezmartinez.titanssh.terminal.SessionTab
@@ -137,6 +140,7 @@ fun TerminalView(
     val tunnels by tab.tunnels.collectAsState()
     val pendingHostKey by tab.pendingHostKey.collectAsState()
     val changedHostKey by tab.changedHostKey.collectAsState()
+    val pasteNotice by tab.paste.notice.collectAsState()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
@@ -182,8 +186,20 @@ fun TerminalView(
         send(bytes)
     }
 
+    // Text goes on the line as typed; an image goes to the destination by SFTP and its path is written.
     fun pasteClipboard() {
-        clipboard.getText()?.text?.let { send(TerminalKeys.paste(it, tab.snapshot.value.bracketedPaste)) }
+        selection.clear()
+        hideMenu()
+        scope.launch {
+            when (val pasted = tab.paste.readClipboard()) {
+                is ClipboardPaste.Text -> send(TerminalKeys.paste(pasted.text, tab.snapshot.value.bracketedPaste))
+                is ClipboardPaste.Image -> {
+                    viewport.toBottom()
+                    tab.paste.image(pasted.png)
+                }
+                ClipboardPaste.Nothing, ClipboardPaste.TooBig -> Unit
+            }
+        }
     }
 
     // A key bar key: a modifier toggles, the rest go out with the sticky ones.
@@ -370,6 +386,10 @@ fun TerminalView(
             TunnelsPanel(tunnels)
             Hairline()
         }
+        pasteNotice?.let { notice ->
+            PasteNoticeBar(notice, onDismiss = tab.paste::dismiss)
+            Hairline()
+        }
 
         Box(
             Modifier
@@ -379,7 +399,14 @@ fun TerminalView(
                 .onGloballyPositioned { pane.coordinates = it }
                 .focusRequester(focusRequester)
                 .focusable()
-                .onPreviewKeyEvent { event -> handleKeyEvent(event, { send(it) }, { sendTyped(it) }) }
+                .onPreviewKeyEvent { event ->
+                    if (isPasteShortcut(event)) {
+                        pasteClipboard()
+                        true
+                    } else {
+                        handleKeyEvent(event, { send(it) }, { sendTyped(it) })
+                    }
+                }
                 // Android: taps raise the keyboard and a long press selects. Ahead
                 // of the scrollable, so a selection drag can claim its events first.
                 .then(
@@ -458,6 +485,33 @@ fun TerminalView(
 /** Where the terminal pane sits, to place the floating toolbar; kept out of state so layout never recomposes. */
 private class PaneCoordinates {
     var coordinates: LayoutCoordinates? = null
+}
+
+/**
+ * Ctrl+Shift+V or Shift+Insert: paste, as in the usual terminals. Ctrl+V alone
+ * stays the terminal's own key (^V), which shells and editors use.
+ */
+private fun isPasteShortcut(event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed) return false
+    val k = event.key.keyCode
+    return (event.isCtrlPressed && event.isShiftPressed && k == androidx.compose.ui.input.key.Key.V.keyCode) ||
+        (event.isShiftPressed && !event.isCtrlPressed && k == androidx.compose.ui.input.key.Key.Insert.keyCode)
+}
+
+/** What pasting files on the line is doing, or why it could not; [onDismiss] closes it. */
+@Composable
+private fun PasteNoticeBar(notice: PasteNotice, onDismiss: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(TitanColors.Surface).padding(horizontal = TitanDimens.SpaceMd),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Caption(
+            (if (notice.busy) "[-] " else if (notice.error) "[!] " else "") + notice.text,
+            Modifier.weight(1f).padding(vertical = TitanDimens.SpaceXs),
+            color = if (notice.error) TitanColors.Danger else TitanColors.Mute,
+        )
+        if (!notice.busy) GlyphButton("[x]", onClick = onDismiss, color = TitanColors.Mute)
+    }
 }
 
 /** Translates a Compose key event into terminal bytes. Returns true when handled. */
