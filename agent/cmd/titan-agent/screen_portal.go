@@ -67,6 +67,9 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	if addr == "" {
 		return nil, errNoWay
 	}
+	if os.Getenv("TITAN_AGENT_DEBUG") != "" {
+		portal.Debugf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "portal: "+format+"\n", args...) }
+	}
 	bus, err := dbus.Dial(addr)
 	if err != nil {
 		return nil, errNoWay

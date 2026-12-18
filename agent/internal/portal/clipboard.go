@@ -27,6 +27,15 @@ const ifaceClipboard = "org.freedesktop.portal.Clipboard"
 // clipboard (an older portal, or a backend without it).
 var ErrNoClipboard = errors.New("portal: the session has no clipboard")
 
+// Debugf, if set, gets what the clipboard does, never its content.
+var Debugf func(format string, args ...any)
+
+func debugf(format string, args ...any) {
+	if Debugf != nil {
+		Debugf(format, args...)
+	}
+}
+
 // ClipUser is who shares the clipboard.
 type ClipUser struct {
 	// MaxText and MaxImage bound what Got receives, in bytes.
@@ -92,6 +101,7 @@ func (s *Session) Clipboard() (*Clipboard, error) {
 // Clipboard turns the clipboard of Mutter's session on.
 func (m *MutterSession) Clipboard(ctx context.Context) (*Clipboard, error) {
 	if _, err := m.conn.Call(ctx, mutterRDName, m.rd, mutterRDSession, "EnableClipboard", "a{sv}", map[string]dbus.Variant{}); err != nil {
+		debugf("clipboard: EnableClipboard: %v", err)
 		return nil, fmt.Errorf("%w: %v", ErrNoClipboard, err)
 	}
 	return &Clipboard{conn: m.conn, dest: mutterRDName, path: m.rd, iface: mutterRDSession,
@@ -187,16 +197,15 @@ func variant[T any](opts map[string]any, key string) (T, bool) {
 }
 
 func (c *Clipboard) ownerChanged(u ClipUser, opts map[string]any) {
-	if own, _ := variant[bool](opts, c.ownerKey); own {
+	own, _ := variant[bool](opts, c.ownerKey)
+	debugf("clipboard: owner changed, ours %v, %d options", own, len(opts))
+	if own {
 		return
 	}
-	raw, _ := variant[[]any](opts, c.mimeKey)
-	var mimes []string
-	for _, m := range raw {
-		if s, ok := m.(string); ok {
-			mimes = append(mimes, s)
-		}
-	}
+	// The portal gives an "as"; Mutter wraps it in a struct, "(as)".
+	v, _ := opts[c.mimeKey].(dbus.Variant)
+	mimes := flatStrings(v.Value)
+	debugf("clipboard: types %q", mimes)
 	if len(mimes) == 0 || slices.Contains(mimes, secretHint) {
 		return
 	}
@@ -214,6 +223,7 @@ func (c *Clipboard) ownerChanged(u ClipUser, opts map[string]any) {
 		defer cancel()
 		r, err := c.call(ctx, "SelectionRead", "s", mime)
 		if err != nil {
+			debugf("clipboard: SelectionRead: %v", err)
 			return
 		}
 		f := replyFile(r, "clipboard")
@@ -223,6 +233,7 @@ func (c *Clipboard) ownerChanged(u ClipUser, opts map[string]any) {
 		defer f.Close()
 		_ = f.SetReadDeadline(time.Now().Add(clipTimeout))
 		data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+		debugf("clipboard: read %d bytes, %v", len(data), err)
 		switch {
 		case err != nil && len(data) == 0, len(data) == 0:
 		case len(data) > limit:
@@ -231,6 +242,23 @@ func (c *Clipboard) ownerChanged(u ClipUser, opts map[string]any) {
 			u.Got(image, data, true)
 		}
 	}()
+}
+
+// flatStrings flattens the strings in v, of any nesting of arrays and structs.
+func flatStrings(v any) []string {
+	switch t := v.(type) {
+	case string:
+		return []string{t}
+	case []string:
+		return t
+	case []any:
+		var out []string
+		for _, e := range t {
+			out = append(out, flatStrings(e)...)
+		}
+		return out
+	}
+	return nil
 }
 
 // replyFile is the one descriptor of r, as a file that does not block.
@@ -274,7 +302,8 @@ func (c *Clipboard) Offer(text, image bool, read func(image bool) []byte) error 
 	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := c.call(ctx, "SetSelection", "a{sv}", map[string]dbus.Variant{c.mimeKey: dbus.MakeVariant(mimes)})
+	types := dbus.MakeVariant(mimes)
+	_, err := c.call(ctx, "SetSelection", "a{sv}", map[string]dbus.Variant{c.mimeKey: types})
 	return err
 }
 
@@ -295,12 +324,14 @@ func (c *Clipboard) transfer(mime string, serial uint32) {
 		}
 	}
 	ok := false
+	debugf("clipboard: transfer %d of %d bytes", serial, len(data))
 	if len(data) > 0 {
 		if r, err := c.call(ctx, "SelectionWrite", "u", serial); err == nil {
 			if f := replyFile(r, "clipboard"); f != nil {
 				_ = f.SetWriteDeadline(time.Now().Add(clipTimeout))
 				_, err := f.Write(data)
 				ok = err == nil
+				debugf("clipboard: wrote: %v", err)
 				f.Close()
 			}
 		}
