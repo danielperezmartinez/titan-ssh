@@ -25,10 +25,3 @@ func (p portalBackend) OfferClipboard(kinds uint8, read func(kind uint8) []byte)
 	return p.c.Offer(kinds&protocol.ClipText != 0, kinds&protocol.ClipImage != 0,
 		func(image bool) []byte { return read(kindOf(image)) })
 }
-
-func kindOf(image bool) uint8 {
-	if image {
-		return protocol.ClipImage
-	}
-	return protocol.ClipText
-}

@@ -90,6 +90,19 @@ type Conn struct {
 	broken  error
 	exts    map[string]Extension
 	lastID  uint32 // the last resource ID handed out, without the base
+
+	// In the asynchronous mode (Serve) a goroutine reads everything the
+	// server sends: replies go to whoever waits for them, events to the
+	// handler.
+	async   bool
+	waiters map[uint16]chan result
+	done    chan struct{}
+}
+
+// result is a reply, or the error, of one request.
+type result struct {
+	reply []byte
+	err   error
 }
 
 // Extension is a server extension as QueryExtension reports it.
@@ -297,6 +310,18 @@ func (x *Conn) readReply(seq uint16) ([]byte, error) {
 // earlier reply-less request is returned first.
 func (x *Conn) roundTrip(req []byte) ([]byte, error) {
 	x.mu.Lock()
+	if x.async {
+		seq, err := x.send(req)
+		if err != nil {
+			x.mu.Unlock()
+			return nil, err
+		}
+		ch := make(chan result, 1)
+		x.waiters[seq] = ch
+		x.mu.Unlock()
+		r := <-ch
+		return r.reply, r.err
+	}
 	defer x.mu.Unlock()
 	seq, err := x.send(req)
 	if err != nil {
@@ -311,6 +336,79 @@ func (x *Conn) roundTrip(req []byte) ([]byte, error) {
 		return reply, p
 	}
 	return reply, nil
+}
+
+// Serve switches the connection to the asynchronous mode: from now on a
+// goroutine reads what the server sends, and gives each event (32 bytes, a
+// GenericEvent's extra bytes dropped) to handle on that goroutine, which must
+// not wait for a reply. An error a reply-less request caused goes to handle
+// as an error packet (byte 0 = 0). The returned channel closes when the
+// connection ends.
+func (x *Conn) Serve(handle func(ev []byte)) <-chan struct{} {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if !x.async {
+		x.async, x.waiters, x.done = true, map[uint16]chan result{}, make(chan struct{})
+		go x.readLoop(handle)
+	}
+	return x.done
+}
+
+func (x *Conn) readLoop(handle func(ev []byte)) {
+	defer close(x.done)
+	fail := func(err error) {
+		x.mu.Lock()
+		if x.broken == nil {
+			x.broken = err
+		}
+		ws := x.waiters
+		x.waiters = map[uint16]chan result{}
+		x.mu.Unlock()
+		for _, w := range ws {
+			w <- result{err: err}
+		}
+	}
+	for {
+		head := make([]byte, 32)
+		if _, err := io.ReadFull(x.r, head); err != nil {
+			fail(err)
+			return
+		}
+		switch head[0] {
+		case 0, 1: // an error or a reply
+			seq := le.Uint16(head[2:])
+			var r result
+			if head[0] == 0 {
+				r.err = &Error{Code: head[1], BadValue: le.Uint32(head[4:]), Minor: le.Uint16(head[8:]), Major: head[10]}
+			} else {
+				extra := int(le.Uint32(head[4:])) * 4
+				r.reply = make([]byte, 32+extra)
+				copy(r.reply, head)
+				if _, err := io.ReadFull(x.r, r.reply[32:]); err != nil {
+					fail(err)
+					return
+				}
+			}
+			x.mu.Lock()
+			w, ok := x.waiters[seq]
+			delete(x.waiters, seq)
+			x.mu.Unlock()
+			if ok {
+				w <- r
+			} else if head[0] == 0 {
+				handle(head)
+			}
+		default:
+			if head[0]&0x7f == 35 {
+				extra := int(le.Uint32(head[4:])) * 4
+				if _, err := x.r.Discard(extra); err != nil {
+					fail(err)
+					return
+				}
+			}
+			handle(head)
+		}
+	}
 }
 
 // sendOnly sends a request that has no reply.

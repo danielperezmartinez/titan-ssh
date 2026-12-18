@@ -9,7 +9,7 @@
 FROM alpine:3.20
 
 RUN apk add --no-cache openssh bash xvfb xauth xterm xdotool xsetroot xclock \
-        twm font-misc-misc xwininfo xrandr xdpyinfo \
+        twm font-misc-misc xwininfo xrandr xdpyinfo xclip \
  && ssh-keygen -A \
  && adduser -D -s /bin/bash demo \
  && echo 'demo:demo' | chpasswd \

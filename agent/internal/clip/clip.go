@@ -23,6 +23,7 @@ package clip
 
 import (
 	"bytes"
+	"errors"
 	"sync"
 	"time"
 
@@ -88,6 +89,16 @@ const (
 	pieceFast = 200 * time.Millisecond
 	pieceSlow = 600 * time.Millisecond
 )
+
+// errNotShared: an offer before ShareClipboard.
+var errNotShared = errors.New("clip: the clipboard is not shared")
+
+func kindOf(image bool) uint8 {
+	if image {
+		return protocol.ClipImage
+	}
+	return protocol.ClipText
+}
 
 // PNGHeader starts every PNG.
 var PNGHeader = []byte("\x89PNG\r\n\x1a\n")
