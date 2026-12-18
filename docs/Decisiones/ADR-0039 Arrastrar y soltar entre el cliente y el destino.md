@@ -8,7 +8,7 @@ Consecuencias: 'Soltar funciona en KDE, wlroots, X11 y Windows como en local, y 
 Reemplaza: []
 Reemplazada por: []
 Fecha de creación: 2026-12-18T13:00:00+01:00
-Última modificación: 2026-12-18T13:00:00+01:00
+Última modificación: 2026-12-18T16:00:00+01:00
 ---
 
 # ADR-0039 · Arrastrar y soltar entre el cliente y el destino
@@ -46,8 +46,9 @@ Tareas: [[Arrastrar y soltar entre el cliente y el destino]] (paraguas),
 
 **Respaldo**, donde no se puede inyectar o la inyección falla: los archivos
 se guardan en la carpeta de descargas del destino (`xdg-user-dir DOWNLOAD`,
-`%USERPROFILE%\Downloads`) y el cliente avisa de dónde están. El texto
-soltado se escribe como un pegado en la ventana bajo el punto.
+`%USERPROFILE%\Downloads`) y el cliente avisa de dónde están. Un texto
+soltado solo, sin archivos, no tiene respaldo: el cliente avisa de que ese
+destino no admite soltar texto (pegarlo con el portapapeles sí funciona).
 
 **Alternativas descartadas para inyectar:**
 
@@ -99,9 +100,11 @@ soltado se escribe como un pegado en la ventana bajo el punto.
    [[Pegar imágenes en la terminal y en el explorador SFTP]] y se escriben sus
    rutas como un pegado, sin Intro (la misma función, `pasteFiles`). El texto
    se pega tal cual.
-9. Sobre el explorador SFTP: se suben a la carpeta abierta, o a la carpeta
-   sobre la que se suelta, con la bandeja de transferencias y los conflictos
-   que ya tiene.
+   Si lo soltado trae archivos, se usan los archivos y no el texto que los
+   acompaña. Las carpetas no se suben a la terminal.
+9. Sobre el explorador SFTP: se suben a la carpeta abierta, con la bandeja de
+   transferencias y los conflictos que ya tiene. Las carpetas soltadas se
+   quedan fuera por ahora (el botón de subir tampoco sube carpetas).
 
 ### Sacar arrastrando del destino al cliente
 
@@ -114,7 +117,10 @@ soltado se escribe como un pegado en la ventana bajo el punto.
     durante el arrastre y la app de origen lo vio cancelado.
 11. El cliente empieza un arrastre local con esas piezas (AWT en escritorio,
     `startDragAndDrop` global en Android) y trae su contenido por trozos
-    cuando se suelta en una app local, a una carpeta temporal del cliente.
+    nada más recibir la oferta, a una carpeta propia dentro de la temporal
+    del cliente que se borra al día; la app que lo recibe antes de que esté
+    todo espera. El agente acota el punto a la ventana: el puntero del
+    destino se quedó en su borde.
 12. Primero KDE; X11 (ventana XDND propia bajo el puntero) y Windows
     (`IDropTarget` en una ventana del ayudante) después, en la misma tarea si
     da tiempo.
@@ -128,12 +134,18 @@ soltado se escribe como un pegado en la ventana bajo el punto.
 
 ### Protocolo
 
-14. Protocolo de apps versión 7: bit `AppsDrop` en `APPS_HELLO`,
-    `AppsReadyDrop` en `APPS_READY` (el agente sabe inyectar en este destino).
-    En el escritorio remoto, el mismo bit 2 en los *flags* de `SCREEN_HELLO`
-    versión 2 y la misma respuesta `APPS_READY`, como el portapapeles de la
-    tarea [[Portapapeles compartido en el escritorio remoto]]. Tramas nuevas
-    con los tipos 60 a 67. Con un extremo anterior no se ofrece soltar.
+14. Protocolo de apps versión 7: bit 3 `AppsDrop` en `APPS_HELLO` (el 2 es
+    el modo manual del portapapeles), bit 2 `AppsReadyDrop` en `APPS_READY`
+    (el agente toma soltados en este destino, aunque sea con el respaldo). En
+    el escritorio remoto, el bit 2 `ScreenDrop` en los *flags* de
+    `SCREEN_HELLO` versión 2 y la misma respuesta `APPS_READY`, como el
+    portapapeles de la tarea [[Portapapeles compartido en el escritorio
+    remoto]], con la ventana 0. Tramas nuevas con los tipos 60 a 66:
+    `APPS_DROP`, `APPS_DROP_GET`, `APPS_DROP_DATA`, `APPS_DROP_DONE`,
+    `APPS_DROP_CANCEL`, y para sacar arrastrando `APPS_DRAG_OUT` (cliente →
+    agente) y `APPS_DRAG_OFFER` (la lista de piezas, que el cliente pide con
+    `APPS_DROP_GET`; sus ids llevan el bit 31). Con un extremo anterior no se
+    ofrece soltar.
 15. Nada del contenido ni de los nombres de archivo va a los registros.
 
 ## Alternativas consideradas
