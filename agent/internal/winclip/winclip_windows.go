@@ -2,10 +2,12 @@ package winclip
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -31,6 +33,8 @@ var (
 	procPostMessageW                  = user32.NewProc("PostMessageW")
 	procPostQuitMessage               = user32.NewProc("PostQuitMessage")
 	procAddClipboardFormatListener    = user32.NewProc("AddClipboardFormatListener")
+	procSetTimer                      = user32.NewProc("SetTimer")
+	procKillTimer                     = user32.NewProc("KillTimer")
 	procRemoveClipboardFormatListener = user32.NewProc("RemoveClipboardFormatListener")
 	procOpenClipboard                 = user32.NewProc("OpenClipboard")
 	procCloseClipboard                = user32.NewProc("CloseClipboard")
@@ -55,7 +59,11 @@ const (
 	wmRenderAllFormats = 0x0306
 	wmDestroyClipboard = 0x0307
 	wmClipboardUpdate  = 0x031D
-	wmOffer            = 0x8000 + 1 // WM_APP + 1
+	wmTimer            = 0x0113
+
+	readTimer       = 1
+	readDelayMillis = 100
+	wmOffer         = 0x8000 + 1 // WM_APP + 1
 
 	cfDIB         = 8
 	cfUnicodeText = 13
@@ -90,35 +98,54 @@ type Clipboard struct {
 	text   bool
 	image  bool
 	pasted []byte // the image of the offer, once an app asked for it
+
+	// The last copy given to the user: apps often announce one copy twice.
+	last [sha256.Size]byte
+}
+
+// seen tells whether data is the copy last given to the user, and makes it
+// the last one if not. Only on the window's thread.
+func (c *Clipboard) seen(image bool, data []byte) bool {
+	h := sha256.New()
+	if image {
+		h.Write([]byte{1})
+	} else {
+		h.Write([]byte{0})
+	}
+	h.Write(data)
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	if sum == c.last {
+		return true
+	}
+	c.last = sum
+	return false
 }
 
 // current is the one Clipboard of the process: the window procedure is a
 // callback for the whole process.
 var (
-	current   *Clipboard
-	currentMu sync.Mutex
-	wndProc   = windows.NewCallback(windowProc)
+	current atomic.Pointer[Clipboard]
+	wndProc = windows.NewCallback(windowProc)
 )
 
 // New watches the clipboard: what is copied from now on goes to user, if it
 // wants it at that moment and nothing marks it as a secret. Of a copy that is
 // text and image, only the text. One at a time per process.
 func New(user ClipUser) (*Clipboard, error) {
-	currentMu.Lock()
-	defer currentMu.Unlock()
-	if current != nil {
+	c := &Clipboard{user: user, done: make(chan struct{})}
+	// Set before the window exists: its procedure runs while it is created.
+	if !current.CompareAndSwap(nil, c) {
 		return nil, errors.New("winclip: the clipboard is already watched")
 	}
-	c := &Clipboard{user: user, done: make(chan struct{})}
 	c.pngFormat = registerFormat("PNG")
 	c.exclude = registerFormat("ExcludeClipboardContentFromMonitorProcessing")
 	c.ignore = registerFormat("Clipboard Viewer Ignore")
 	c.history = registerFormat("CanIncludeInClipboardHistory")
 	started := make(chan error, 1)
-	current = c
 	go c.loop(started)
 	if err := <-started; err != nil {
-		current = nil
+		current.CompareAndSwap(c, nil)
 		return nil, err
 	}
 	return c, nil
@@ -205,23 +232,25 @@ func (c *Clipboard) loop(started chan<- error) {
 func (c *Clipboard) Close() {
 	procPostMessageW.Call(c.hwnd, wmClose, 0, 0)
 	<-c.done
-	currentMu.Lock()
-	if current == c {
-		current = nil
-	}
-	currentMu.Unlock()
+	current.CompareAndSwap(c, nil)
 }
 
 func windowProc(hwnd, message, wParam, lParam uintptr) uintptr {
-	currentMu.Lock()
-	c := current
-	currentMu.Unlock()
-	if c != nil && c.hwnd == hwnd {
+	if c := current.Load(); c != nil && c.hwnd == hwnd {
 		switch message {
 		case wmClipboardUpdate:
-			c.changed()
+			// The app that copies may not be done with the clipboard yet, and
+			// announces some copies twice: read it a little later, once.
+			procSetTimer.Call(hwnd, readTimer, readDelayMillis, 0)
 			return 0
+		case wmTimer:
+			if wParam == readTimer {
+				procKillTimer.Call(hwnd, readTimer)
+				c.changed()
+				return 0
+			}
 		case wmOffer:
+			c.last = [sha256.Size]byte{} // after its own offer, any copy is new
 			_ = c.takeOwnership()
 			return 0
 		case wmRenderFormat:
@@ -324,6 +353,7 @@ func (c *Clipboard) changed() {
 		case len(text) == 0:
 		case len(text) > u.MaxText:
 			go u.Got(false, nil, false)
+		case c.seen(false, text):
 		default:
 			go u.Got(false, text, true)
 		}
@@ -336,7 +366,9 @@ func (c *Clipboard) changed() {
 		switch {
 		case tooLong:
 			go u.Got(true, nil, false)
-		case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		case !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		case c.seen(true, data):
+		default:
 			go u.Got(true, data, true)
 		}
 	case available(cfDIBV5) || available(cfDIB):
@@ -349,7 +381,7 @@ func (c *Clipboard) changed() {
 		}
 		h, _, _ := procGetClipboardData.Call(format)
 		dib, _ := globalBytes(h, 4*maxPixels+1024)
-		if dib == nil {
+		if dib == nil || c.seen(true, dib) {
 			return
 		}
 		go func() {
