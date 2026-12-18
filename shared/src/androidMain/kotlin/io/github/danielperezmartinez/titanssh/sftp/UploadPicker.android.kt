@@ -25,7 +25,7 @@ actual fun rememberUploadPicker(onPicked: (List<UploadSource>) -> Unit): () -> U
  * A document the picker granted. The grant lasts while the app runs, which is
  * as long as an upload can resume (it lives in its tab).
  */
-private class ContentUploadSource(private val context: Context, private val uri: Uri) : UploadSource {
+internal class ContentUploadSource(private val context: Context, private val uri: Uri) : UploadSource {
     private val info: Pair<String?, Long?> by lazy {
         runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {

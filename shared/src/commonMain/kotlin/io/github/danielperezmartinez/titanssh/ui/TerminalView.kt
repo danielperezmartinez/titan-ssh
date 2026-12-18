@@ -89,6 +89,7 @@ import io.github.danielperezmartinez.titanssh.terminal.PasteNotice
 import io.github.danielperezmartinez.titanssh.terminal.QualityGrade
 import io.github.danielperezmartinez.titanssh.terminal.ResilienceStatus
 import io.github.danielperezmartinez.titanssh.terminal.SessionTab
+import io.github.danielperezmartinez.titanssh.terminal.Dropped
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
 import io.github.danielperezmartinez.titanssh.terminal.TerminalKeys
 import io.github.danielperezmartinez.titanssh.terminal.TerminalMultiplexer
@@ -184,6 +185,20 @@ fun TerminalView(
         val bytes = TerminalKeys.typed(textInput, sticky)
         sticky = 0
         send(bytes)
+    }
+
+    // Dropped here (ADR-0039): text as a paste; files are uploaded and their paths written, as pasted ones.
+    fun dropped(items: List<Dropped>): Boolean {
+        val files = items.filterIsInstance<Dropped.File>().filter { '/' !in it.path }.map { it.source }
+        val text = items.filterIsInstance<Dropped.Text>().firstOrNull()?.text
+        if (files.isEmpty() && text == null) return false
+        selection.clear()
+        scope.launch {
+            viewport.toBottom()
+            if (text != null) send(TerminalKeys.paste(text, tab.snapshot.value.bracketedPaste))
+            if (files.isNotEmpty()) tab.paste.files(files)
+        }
+        return true
     }
 
     // Text goes on the line as typed; an image goes to the destination by SFTP and its path is written.
@@ -336,7 +351,10 @@ fun TerminalView(
 
     // imePadding shrinks the terminal above the soft keyboard (with adjustResize)
     // instead of the window panning up and hiding the input line.
-    Column(modifier.fillMaxSize().background(TerminalBgColor).imePadding()) {
+    Column(
+        modifier.fillMaxSize().background(TerminalBgColor).imePadding()
+            .acceptDrops(enabled = { status.phase == TabPhase.CONNECTED }) { _, _, items -> dropped(items) },
+    ) {
         if (pendingHostKey != null) {
             HostKeyPromptBar(
                 fingerprint = pendingHostKey!!.info.fingerprintSha256,

@@ -296,8 +296,8 @@ private fun RemoteWindow(
         val drop = apps.drop
         Box(
             Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }
-                .droppable(enabled = { drop?.enabled == true && !current.stale && live }) { x, y, items ->
-                    val n = number() ?: return@droppable false
+                .acceptDrops(enabled = { drop?.enabled == true && !current.stale && live }) { x, y, items ->
+                    val n = number() ?: return@acceptDrops false
                     drop?.drop(n, current.content.x + x, current.content.y + y, items) == true
                 },
         ) {

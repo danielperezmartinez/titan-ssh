@@ -37,13 +37,9 @@ import java.time.format.DateTimeFormatter
 import javax.imageio.ImageIO
 import kotlin.math.roundToInt
 
-/**
- * Takes what is dropped here from another app (ADR-0039) and gives it to [onDrop] with the point
- * in this node's root, in pixels; [enabled] says whether it takes drops now.
- */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun Modifier.droppable(enabled: () -> Boolean, onDrop: (x: Int, y: Int, items: List<Dropped>) -> Boolean): Modifier {
+actual fun Modifier.acceptDrops(enabled: () -> Boolean, onDrop: (x: Int, y: Int, items: List<Dropped>) -> Boolean): Modifier {
     val take by rememberUpdatedState(onDrop)
     val target = remember {
         object : DragAndDropTarget {
