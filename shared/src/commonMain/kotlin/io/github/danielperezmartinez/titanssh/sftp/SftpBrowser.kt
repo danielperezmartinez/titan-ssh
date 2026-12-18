@@ -1,5 +1,6 @@
 package io.github.danielperezmartinez.titanssh.sftp
 
+import io.github.danielperezmartinez.titanssh.formatLocalStamp
 import io.github.danielperezmartinez.titanssh.ssh.SftpEntry
 import io.github.danielperezmartinez.titanssh.ssh.SshSftp
 import io.github.danielperezmartinez.titanssh.ssh.SshSftpFailed
@@ -1040,8 +1041,5 @@ class SftpBrowser(
 fun isImageFileName(name: String): Boolean =
     name.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "bmp", "webp")
 
-/** The name of an image pasted in the folder on show at [at]: `imagen-2026-12-18-103015.png`. */
-fun pastedImageName(at: Instant): String {
-    val t = at.toString()
-    return "imagen-${t.substring(0, 10)}-${t.substring(11, 19).replace(":", "")}.png"
-}
+/** The name of an image pasted in the folder on show at [at], in local time: `imagen-2026-12-18-103015.png`. */
+fun pastedImageName(at: Instant): String = "imagen-${formatLocalStamp(at.toEpochMilliseconds(), "yyyy-MM-dd-HHmmss")}.png"

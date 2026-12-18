@@ -1,6 +1,7 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
 import io.github.danielperezmartinez.titanssh.AppChannel
+import io.github.danielperezmartinez.titanssh.formatLocalStamp
 import io.github.danielperezmartinez.titanssh.sftp.SftpPaths
 import io.github.danielperezmartinez.titanssh.sftp.UploadReader
 import io.github.danielperezmartinez.titanssh.sftp.UploadSource
@@ -58,10 +59,9 @@ object PasteTarget {
         else -> "'" + path.replace("'", "'\\''") + "'"
     }
 
-    /** The name of a pasted file: when it came, a few random letters so two never meet, and [original] if it had one. */
+    /** The name of a pasted file: when it came (local time), a few random letters so two never meet, and [original] if it had one. */
     fun fileName(at: Instant, original: String?, random: Random = Random): String {
-        val t = at.toString() // 2026-12-18T10:30:15.123Z
-        val stamp = t.substring(0, 19).replace("-", "").replace(":", "").replace("T", "-")
+        val stamp = formatLocalStamp(at.toEpochMilliseconds(), "yyyyMMdd-HHmmss")
         val tag = (1..4).map { "abcdefghijklmnopqrstuvwxyz0123456789"[random.nextInt(36)] }.joinToString("")
         val tail = original?.let { safeFileName(it).replace(' ', '_') } ?: "image.png"
         return "$stamp-$tag-$tail"
