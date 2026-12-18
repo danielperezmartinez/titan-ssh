@@ -561,7 +561,7 @@ private fun ClipboardModeField(mode: ClipboardMode, onChange: (ClipboardMode) ->
     )
     Spacer(Modifier.height(TitanDimens.SpaceXs))
     val where = if (apps) "estas apps" else "el escritorio remoto"
-    val panel = if (isAndroidRuntime()) "el botón del portapapeles" else "Ctrl+Alt+Mayús+C"
+    val panel = if (isAndroidRuntime()) "botón [clip] de la barra de teclas" else "Ctrl+Alt+Mayús+C en la ventana remota"
     Caption(
         when (mode) {
             ClipboardMode.AUTO ->
@@ -569,7 +569,7 @@ private fun ClipboardModeField(mode: ClipboardMode, onChange: (ClipboardMode) ->
                     "al destino cuando lo pegas allí."
             ClipboardMode.MANUAL ->
                 "Cada equipo conserva su portapapeles y solo cruza lo que eliges en el panel del portapapeles ($panel): " +
-                    "«Pegar en el host» o «Traer a este dispositivo»."
+                    "«Pegar en el host» o «Traer a ${thisDevice()}». Ctrl+V en sus ventanas pega lo del destino."
             ClipboardMode.OFF -> "No cruza nada entre los dos portapapeles."
         } + " Se aplica al volver a abrir la sesión.",
     )
