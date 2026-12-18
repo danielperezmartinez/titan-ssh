@@ -14,6 +14,7 @@ var screenGolden = []struct {
 	hex string
 }{
 	{Frame{Type: TypeScreenHello, Version: 1, Quality: QualityAuto}, "0f0000000201ff"},
+	{Frame{Type: TypeScreenHello, Version: 2, Quality: 0, Flags: ScreenClipboard | ScreenClipManual}, "0f0000000302" + "0003"},
 	{Frame{Type: TypeScreenSize, Width: 1280, Height: 800}, "100000000405000320"},
 	{Frame{Type: TypeScreenTile, X: 64, Y: 128, Width: 64, Height: 32, Encoding: EncodingFill, Bytes: []byte{1, 2, 3}},
 		"110000000c004000800040002000010203"},

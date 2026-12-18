@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	sharedclip "github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
 	"image"
 	"math"
 	"os"
@@ -91,13 +93,22 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	}
 	started := time.Now()
 	var (
-		streams  []portal.Stream
-		dev      inject.PortalDevice
-		embedded bool
-		fd       int
-		smooth   func(dx, dy float64) error
-		wheel    func(dx, dy int) error
+		streams   []portal.Stream
+		dev       inject.PortalDevice
+		embedded  bool
+		fd        int
+		smooth    func(dx, dy float64) error
+		wheel     func(dx, dy int) error
+		clipboard sharedclip.Backend
 	)
+	if s.WaylandDisplay != "" {
+		// KWin and the wlroots family share their clipboard through a data
+		// control protocol; GNOME has none, and gets the portal's below.
+		if b, closeClip, err := sharedclip.DialWayland(wayland.SocketPath(s.RuntimeDir, s.WaylandDisplay)); err == nil {
+			closers = append(closers, closeClip)
+			clipboard = b
+		}
+	}
 	if s.Family() == graphical.FamilyGNOME && gnomeUnattended() {
 		// GNOME with the unattended access: Mutter's own API, no dialog.
 		m, err := portal.OpenMutter(ctx, bus, false)
@@ -105,6 +116,10 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 			return nil, withCode(codeScreenCapture, err)
 		}
 		closers = append(closers, m.Close)
+		if c, err := m.Clipboard(ctx); err == nil && clipboard == nil {
+			closers = append(closers, c.Close)
+			clipboard = sharedclip.Portal(c)
+		}
 		streams, dev, embedded = m.Streams, m, true
 		if fd, err = dialUserPipeWire(s); err != nil {
 			return nil, withCode(codeScreenCapture, err)
@@ -116,6 +131,9 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 			RestoreToken:   readPortalToken(),
 			ConsentTimeout: portalConsentTimeout,
 			EmbeddedCursor: s.Family() == graphical.FamilyGNOME,
+			// KDE's clipboard goes through its data control protocol (below),
+			// which needs no permission of the portal.
+			Clipboard: s.Family() != graphical.FamilyKDE,
 		})
 		switch {
 		case errors.Is(err, portal.ErrUnavailable):
@@ -130,6 +148,10 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 			writePortalToken(sess.RestoreToken)
 		}
 		streams, dev, embedded = sess.Streams, sess, sess.CursorMode != portal.CursorMetadata
+		if c, err := sess.Clipboard(); err == nil && clipboard == nil {
+			closers = append(closers, c.Close)
+			clipboard = sharedclip.Portal(c)
+		}
 		if s.Family() == graphical.FamilyKDE {
 			smooth = sess.PointerAxis
 			if w, err := kwin.OpenWheel(bus, appName()); err == nil {
@@ -190,9 +212,10 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	inj.LayoutKeysyms = s.Family() == graphical.FamilyGNOME
 	ok = true
 	return &screenSource{
-		capturer: comp,
-		input:    inject.NewHandler(inj, &mu),
-		close:    cleanup,
+		capturer:  comp,
+		input:     inject.NewHandler(inj, &mu),
+		clipboard: clipboard,
+		close:     cleanup,
 	}, nil
 }
 

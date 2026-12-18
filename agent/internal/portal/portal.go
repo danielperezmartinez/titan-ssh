@@ -80,6 +80,9 @@ type Options struct {
 	// InputOnly asks for pointer and keyboard without the screen (a mouse
 	// pad): no ScreenCast, so only relative pointer motion.
 	InputOnly bool
+	// Clipboard asks for the session's clipboard too (Session.Clipboard),
+	// where the portal has one.
+	Clipboard bool
 }
 
 // Session is an open remote desktop session.
@@ -100,6 +103,9 @@ type Session struct {
 	// without an installed .desktop file, and older portals have no
 	// Registry: the permission then goes under the empty app id.
 	Registered bool
+	// ClipboardEnabled tells whether the desktop gave the session its
+	// clipboard (Options.Clipboard).
+	ClipboardEnabled bool
 }
 
 // Open starts a remote desktop session on the bus conn: pointer and
@@ -176,6 +182,7 @@ func Open(ctx context.Context, conn *dbus.Conn, opt Options) (*Session, error) {
 			return nil, fmt.Errorf("portal: SelectSources: %w", err)
 		}
 	}
+	clipboard := opt.Clipboard && s.requestClipboard(ctx)
 	res, err = s.request(ctx, opt.ConsentTimeout, ifaceRemote, "Start", "osa{sv}", s.handle, "", map[string]dbus.Variant{})
 	if err != nil {
 		return nil, fmt.Errorf("portal: Start: %w", err)
@@ -186,6 +193,9 @@ func Open(ctx context.Context, conn *dbus.Conn, opt Options) (*Session, error) {
 	}
 	if v, ok := res["restore_token"].(dbus.Variant); ok {
 		s.RestoreToken, _ = v.Value.(string)
+	}
+	if v, ok := res["clipboard_enabled"].(dbus.Variant); ok && clipboard {
+		s.ClipboardEnabled, _ = v.Value.(bool)
 	}
 	if v, ok := res["streams"].(dbus.Variant); ok {
 		s.Streams = parseStreams(v.Value)
