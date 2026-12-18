@@ -36,6 +36,10 @@ func main() {
 	keys := flag.String("keys", "", "keys to press after the rest, comma separated: esc, tab, enter, space, left, right, up, down (shift+tab and the like too)")
 	rel := flag.String("rel", "", "with -input: dx,dy to move the pointer by")
 	scroll := flag.Int("scroll", 0, "notches to scroll after the first frame (> 0 up)")
+	clipMode := flag.String("clip", "", "share the clipboard: auto or manual")
+	pasteText := flag.String("offer-text", "", "with -clip: offer this text to the destination's clipboard after the first frame")
+	pastePNG := flag.String("offer-png", "", "with -clip: offer this PNG file to the destination's clipboard after the first frame")
+	bringOut := flag.String("bring", "", "with -clip: save what is copied on the destination (brought in pieces when offered) to this file")
 	inputOnly := flag.Bool("input", false, "speak to `titan-agent --input` (a mouse pad): no screen, the input after INPUT_READY")
 	flag.Parse()
 	if flag.NArg() == 0 {
@@ -55,7 +59,22 @@ func main() {
 		}
 	}
 	if !*inputOnly {
-		send(protocol.Frame{Type: protocol.TypeScreenHello, Version: protocol.ScreenVersion, Quality: 0})
+		hello := protocol.Frame{Type: protocol.TypeScreenHello, Version: protocol.ScreenVersion, Quality: 0}
+		switch *clipMode {
+		case "auto":
+			hello.Flags = protocol.ScreenClipboard
+		case "manual":
+			hello.Flags = protocol.ScreenClipboard | protocol.ScreenClipManual
+		}
+		send(hello)
+	}
+	clip := &probeClip{send: send, bring: *bringOut, text: *pasteText}
+	if *pastePNG != "" {
+		data, err := os.ReadFile(*pastePNG)
+		if err != nil {
+			log.Fatal(err)
+		}
+		clip.png = data
 	}
 
 	frames := make(chan protocol.Frame, 256)
@@ -112,6 +131,7 @@ loop:
 				send(protocol.Frame{Type: protocol.TypeScreenAck, Seq: f.Seq})
 				if !inputDone {
 					inputDone = true
+					clip.offer()
 					sendInput(send, *move, *click, *text, *scroll)
 					sendKeys(send, *keys)
 				}
@@ -133,6 +153,9 @@ loop:
 						}
 					}
 				}
+			case protocol.TypeAppsReady, protocol.TypeAppsClipOffer, protocol.TypeAppsClipGet, protocol.TypeAppsClipText,
+				protocol.TypeAppsClipData, protocol.TypeAppsNotice:
+				clip.handle(f)
 			case protocol.TypeBye:
 				log.Printf("BYE %q", f.Reason)
 			}
@@ -260,5 +283,77 @@ func sendKeys(send func(protocol.Frame), list string) {
 		}
 		send(protocol.Frame{Type: protocol.TypeKey, Key: code, Mods: mods, Action: protocol.ActionPress})
 		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+// probeClip is the client's side of the shared clipboard, for trying it.
+type probeClip struct {
+	send      func(protocol.Frame)
+	text      string
+	png       []byte
+	bring     string
+	brought   []byte
+	broughtID uint32
+	kind      uint8
+}
+
+func (c *probeClip) offer() {
+	var kinds uint8
+	if c.text != "" {
+		kinds |= protocol.ClipText
+	}
+	if c.png != nil {
+		kinds |= protocol.ClipImage
+	}
+	if kinds != 0 {
+		log.Printf("offering kinds %d", kinds)
+		c.send(protocol.Frame{Type: protocol.TypeAppsClipOffer, Flags: kinds})
+	}
+}
+
+func (c *probeClip) handle(f protocol.Frame) {
+	switch f.Type {
+	case protocol.TypeAppsReady:
+		log.Printf("APPS_READY version %d flags %d", f.Version, f.Flags)
+	case protocol.TypeAppsNotice:
+		log.Printf("APPS_NOTICE %q", f.Reason)
+	case protocol.TypeAppsClipGet:
+		log.Printf("APPS_CLIP_GET kind %d id %d from %d", f.Flags, f.Seq, f.From)
+		if f.Flags != protocol.ClipImage {
+			c.send(protocol.Frame{Type: protocol.TypeAppsClipText, Bytes: []byte(c.text)})
+			return
+		}
+		end := min(int(f.From)+64*1024, len(c.png))
+		c.send(protocol.Frame{Type: protocol.TypeAppsClipData, Seq: f.Seq, Total: uint32(len(c.png)), From: f.From, Bytes: c.png[f.From:end]})
+	case protocol.TypeAppsClipText:
+		log.Printf("APPS_CLIP_TEXT of %d bytes", len(f.Bytes))
+		c.save(f.Bytes)
+	case protocol.TypeAppsClipOffer:
+		log.Printf("APPS_CLIP_OFFER kind %d id %d total %d", f.Flags, f.Seq, f.Total)
+		if c.bring != "" {
+			c.brought, c.broughtID, c.kind = nil, f.Seq, f.Flags
+			c.send(protocol.Frame{Type: protocol.TypeAppsClipGet, Flags: f.Flags, Seq: f.Seq})
+		}
+	case protocol.TypeAppsClipData:
+		if f.Seq != c.broughtID || f.Total == 0 {
+			log.Printf("APPS_CLIP_DATA id %d total %d: none", f.Seq, f.Total)
+			return
+		}
+		c.brought = append(c.brought, f.Bytes...)
+		if len(c.brought) < int(f.Total) {
+			c.send(protocol.Frame{Type: protocol.TypeAppsClipGet, Flags: c.kind, Seq: f.Seq, From: uint32(len(c.brought))})
+			return
+		}
+		log.Printf("brought %d bytes", len(c.brought))
+		c.save(c.brought)
+	}
+}
+
+func (c *probeClip) save(data []byte) {
+	if c.bring == "" {
+		return
+	}
+	if err := os.WriteFile(c.bring, data, 0o600); err != nil {
+		log.Print(err)
 	}
 }
