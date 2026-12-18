@@ -100,6 +100,8 @@ object AgentProtocol {
         APPS_DROP_DATA(62),
         APPS_DROP_DONE(63),
         APPS_DROP_CANCEL(64),
+        APPS_DRAG_OUT(65),
+        APPS_DRAG_OFFER(66),
         ;
 
         companion object {
@@ -217,6 +219,7 @@ object AgentProtocol {
         Type.APPS_SCREEN, Type.APPS_HIDE, Type.APPS_SHOWN, Type.APPS_CLIP_DATA,
         -> AppsCodec.decode(type, payload)
         Type.APPS_DROP, Type.APPS_DROP_GET, Type.APPS_DROP_DATA, Type.APPS_DROP_DONE, Type.APPS_DROP_CANCEL,
+        Type.APPS_DRAG_OUT, Type.APPS_DRAG_OFFER,
         -> DropCodec.decode(type, payload)
     }
 

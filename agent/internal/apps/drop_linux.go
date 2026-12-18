@@ -46,8 +46,6 @@ func WaylandCatch(catch func(image.Point, func([]string) []string, func(string) 
 		return nil, drop.ErrUnsupported
 	case err != nil:
 		return nil, err
-	case got == nil:
-		return nil, nil
 	}
 	return drop.NewOffer(got.Data)
 }

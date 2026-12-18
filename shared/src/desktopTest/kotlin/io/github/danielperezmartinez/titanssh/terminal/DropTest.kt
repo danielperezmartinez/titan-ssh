@@ -3,6 +3,7 @@ package io.github.danielperezmartinez.titanssh.terminal
 import io.github.danielperezmartinez.titanssh.sftp.UploadReader
 import io.github.danielperezmartinez.titanssh.sftp.UploadSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -29,6 +30,9 @@ class DropTest {
             DropFrame.Data(1, 0, 0, "hi".encodeToByteArray()) to "3e00000010" + "00000001" + "0000" + "0000000000000000" + "6869",
             DropFrame.Done(1, DropCodec.SAVED, "/d") to "3f00000007" + "00000001" + "02" + "2f64",
             DropFrame.Cancel(9) to "4000000004" + "00000009",
+            DropFrame.DragOut(DropCodec.DRAG_OUT_ID or 1) to "4100000004" + "80000001",
+            DropFrame.Offer(DropCodec.DRAG_OUT_ID or 1, listOf(DropItem(DropCodec.TEXT, 2))) to
+                "4200000019" + "80000001" + "00000000" + "0000" + "0000" + "0001" + "01" + "0000000000000002" + "0000",
             AppsFrame.Hello(7, 0, listOf("a"), clipboard = true, drop = true) to "170000000407000661",
         )
         for ((frame, wire) in golden) {
@@ -82,6 +86,40 @@ class DropTest {
         drop.receive(DropFrame.Done(start.id, DropCodec.REFUSED))
         withTimeout(2000) { while (drop.progress.value != null) kotlinx.coroutines.delay(5) }
         assertTrue(notices.poll(2, TimeUnit.SECONDS)!!.contains("no acepta"))
+        job.cancel()
+    }
+
+    @Test
+    fun takes_a_drag_out_and_reads_its_items() = runBlocking {
+        val sent = LinkedBlockingQueue<AgentFrame>()
+        val drop = RemoteDrop(send = { sent.put(it) }, io = Dispatchers.Default)
+        val job = launch(Dispatchers.Default) { drop.run() }
+        drop.ready(AppsCodec.READY_DROP)
+        val asked = async(Dispatchers.Default) { drop.dragOut() }
+        val out = sent.poll(2, TimeUnit.SECONDS) as DropFrame.DragOut
+        assertTrue(out.id and DropCodec.DRAG_OUT_ID != 0L)
+        val data = ByteArray(5000) { it.toByte() }
+        drop.receive(DropFrame.Offer(out.id, listOf(DropItem(DropCodec.FILE, data.size.toLong(), "a.bin"))))
+        val offer = asked.await()!!
+        val got = java.io.ByteArrayOutputStream()
+        val reading = async(Dispatchers.Default) { drop.read(offer, 0) { got.write(it) } }
+        var at = 0
+        while (at < data.size) {
+            val get = sent.poll(2, TimeUnit.SECONDS) as DropFrame.Get
+            assertEquals(at.toLong(), get.at)
+            val n = minOf(2000, data.size - at)
+            drop.receive(DropFrame.Data(get.id, get.item, get.at, data.copyOfRange(at, at + n)))
+            at += n
+        }
+        assertTrue(reading.await())
+        assertContentEquals(data, got.toByteArray())
+        drop.release(offer)
+        assertEquals(DropFrame.Cancel(out.id), sent.poll(2, TimeUnit.SECONDS))
+        // Nothing dragged: no offer.
+        val none = async(Dispatchers.Default) { drop.dragOut() }
+        val second = sent.poll(2, TimeUnit.SECONDS) as DropFrame.DragOut
+        drop.receive(DropFrame.Offer(second.id, emptyList()))
+        assertNull(none.await())
         job.cancel()
     }
 

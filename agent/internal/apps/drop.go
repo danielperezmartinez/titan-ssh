@@ -16,8 +16,8 @@ type Dropper interface {
 // to the client (ADR-0039).
 type Catcher interface {
 	// Catch takes the drag under the pointer at x, y of the desktop, and
-	// leaves it to be cancelled by the button's release: nil when there is
-	// none, or drop.ErrUnsupported.
+	// leaves it to be cancelled by the button's release; an error when there
+	// is none, drop.ErrUnsupported when the host cannot.
 	Catch(x, y int) (*drop.Offer, error)
 }
 
@@ -64,7 +64,18 @@ func (s *server) dragOut(id uint32) {
 		s.inputMu.Lock()
 		num, x, y, valid := s.ptrWin, s.ptrX, s.ptrY, s.ptrValid
 		s.inputMu.Unlock()
-		if hx, hy, in := s.hostPoint(num, x, y, false); valid && in {
+		// The client's pointer is already out; the host's stayed at the edge.
+		if sv := s.window(num); sv != nil {
+			sv.mu.Lock()
+			c := sv.client
+			sv.mu.Unlock()
+			if c.W > 0 && c.H > 0 {
+				x, y = min(max(x, c.X), c.X+c.W-1), min(max(y, c.Y), c.Y+c.H-1)
+			}
+		}
+		hx, hy, in := s.hostPoint(num, x, y, false)
+		debugf("apps: drag out of window %d at %d,%d (known %v, inside %v)", num, x, y, valid, in)
+		if valid && in {
 			s.inputMu.Lock()
 			var err error
 			if o, err = c.Catch(hx, hy); err != nil {
@@ -74,6 +85,9 @@ func (s *server) dragOut(id uint32) {
 			_ = s.b.Input().Button(protocol.ButtonLeft, false)
 			s.inputMu.Unlock()
 		}
+	}
+	if o != nil {
+		debugf("apps: drag out: %d items", len(o.Items()))
 	}
 	_ = offers.Add(id, o)
 }

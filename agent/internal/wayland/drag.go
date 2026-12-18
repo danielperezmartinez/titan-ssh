@@ -4,6 +4,7 @@ package wayland
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"io"
 	"os"
@@ -374,18 +375,23 @@ func (d *drag) deviceEvent(op uint16, m *Message) {
 			d.mu.Unlock()
 			d.post(dragEvent{kind: evDragEnter, serial: serial})
 		}
-	case 5: // selection: not this one's
+	case 5: // selection: not this one's. Not from the event loop, which
+		// a request waits on.
 		if id := m.Uint(); id != 0 {
-			d.dropOffer(id)
+			go d.dropOffer(id)
 		}
 	}
 }
 
-// dropOffer destroys an offer of the compositor's.
+// dropOffer destroys an offer of the compositor's, once.
 func (d *drag) dropOffer(id uint32) {
 	d.mu.Lock()
+	_, ok := d.offers[id]
 	delete(d.offers, id)
 	d.mu.Unlock()
+	if !ok {
+		return
+	}
 	_ = d.c.Request(id, 2) // destroy
 	d.c.Forget(id)
 }
@@ -469,6 +475,9 @@ func (d *drag) close() {
 	forget(d.comp)
 }
 
+// ErrNothingDragged: no drag came over the point.
+var ErrNothingDragged = errors.New("wayland: no drag under the pointer")
+
 // Caught is what a drag of the host offered, read without letting it go.
 type Caught struct {
 	// Mimes are every type it offered; Data what was read of the wanted ones.
@@ -483,7 +492,8 @@ const catchSize = 64
 // Catch takes the drag an app of the host has going under the pointer, at p
 // (ADR-0039): its own surface under p gets the drag, reads the types want
 // chooses (each up to limit bytes) and refuses it, so that the release the
-// caller then sends cancels it on the host. Nil when no drag came over p.
+// caller then sends cancels it on the host. ErrNothingDragged when no drag
+// came over p.
 func Catch(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, want func(mimes []string) []string, limit func(mime string) int) (*Caught, error) {
 	d, err := newDrag(c, outs, ptr, p, catchSize)
 	if err != nil {
@@ -504,7 +514,10 @@ func Catch(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, want func(mim
 		}
 	}
 	if !entered {
-		return nil, nil
+		d.mu.Lock()
+		n := len(d.offers)
+		d.mu.Unlock()
+		return nil, fmt.Errorf("%w (%d offers seen)", ErrNothingDragged, n)
 	}
 	d.mu.Lock()
 	offer, serial := d.entered, d.enterSerial

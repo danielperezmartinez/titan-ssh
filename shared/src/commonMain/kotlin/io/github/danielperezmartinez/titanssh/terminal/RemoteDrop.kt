@@ -2,6 +2,7 @@ package io.github.danielperezmartinez.titanssh.terminal
 
 import io.github.danielperezmartinez.titanssh.sftp.UploadReader
 import io.github.danielperezmartinez.titanssh.sftp.UploadSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -23,6 +25,9 @@ sealed interface Dropped {
     /** A folder, even an empty one; its files come as [File]s under its [path]. */
     class Folder(val path: String) : Dropped
 }
+
+/** What a drag out of a remote window carries ([RemoteDrop.dragOut]): read its items with [RemoteDrop.read]. */
+class DraggedOut(val id: Long, val items: List<DropItem>)
 
 /** A drop on its way to the host: [sent] of [total] bytes. */
 data class DropProgress(val id: Long, val sent: Long, val total: Long)
@@ -45,6 +50,8 @@ class RemoteDrop(
         class Start(val window: Long, val x: Int, val y: Int, val items: List<Dropped>) : Event
         data object Cancel : Event
         class Frame(val frame: DropFrame) : Event
+        class Expect(val offer: CompletableDeferred<DraggedOut?>) : Event
+        class Ask(val id: Long, val item: Int, val at: Long, val piece: CompletableDeferred<ByteArray>) : Event
     }
 
     private val events = Channel<Event>(Channel.UNLIMITED)
@@ -61,6 +68,8 @@ class RemoteDrop(
     // The state below is [run]'s only.
     private var nextId = 1L
     private var current: Transfer? = null
+    private val offers = mutableMapOf<Long, CompletableDeferred<DraggedOut?>>()
+    private val pieces = mutableMapOf<Triple<Long, Int, Long>, CompletableDeferred<ByteArray>>()
 
     private class Transfer(val id: Long, val items: List<Dropped>, val total: Long) {
         var sent = 0L
@@ -81,6 +90,42 @@ class RemoteDrop(
         if (!enabled || items.isEmpty()) return false
         events.trySend(Event.Start(window, x, y, items))
         return true
+    }
+
+    /**
+     * A drag that began in a remote window left it with the button held: the agent takes it from
+     * the host and says what it carries; null when nothing was dragged, or the agent does not answer.
+     */
+    suspend fun dragOut(): DraggedOut? {
+        if (!enabled) return null
+        val offer = CompletableDeferred<DraggedOut?>()
+        events.trySend(Event.Expect(offer))
+        val got = withTimeoutOrNull(DRAG_OUT_WAIT) { offer.await() }
+        if (got == null) offer.complete(null)
+        return got?.takeIf { it.items.isNotEmpty() }
+    }
+
+    /**
+     * Reads item [item] of [out] whole, giving its pieces to [write] in order; false when the agent
+     * could not give it all.
+     */
+    suspend fun read(out: DraggedOut, item: Int, write: (ByteArray) -> Unit): Boolean {
+        val size = out.items.getOrNull(item)?.size ?: return false
+        var at = 0L
+        while (at < size) {
+            val piece = CompletableDeferred<ByteArray>()
+            events.trySend(Event.Ask(out.id, item, at, piece))
+            val bytes = withTimeoutOrNull(PIECE_WAIT) { piece.await() } ?: return false.also { piece.complete(ByteArray(0)) }
+            if (bytes.isEmpty() || bytes.size > size - at) return false
+            write(bytes)
+            at += bytes.size
+        }
+        return true
+    }
+
+    /** Lets the agent forget [out]. */
+    fun release(out: DraggedOut) {
+        send(DropFrame.Cancel(out.id))
     }
 
     /** Gives up the drop on its way. */
@@ -108,11 +153,21 @@ class RemoteDrop(
 
     private fun handle(e: Event) {
         when (e) {
-            Event.Connecting -> current?.let {
-                close(it)
-                current = null
-                _progress.value = null
-                notify("Se ha cortado la conexión mientras se soltaba: no ha llegado al destino.")
+            is Event.Expect -> {
+                val id = DropCodec.DRAG_OUT_ID or (nextId++ and 0x7FFF_FFFF)
+                offers[id] = e.offer
+                send(DropFrame.DragOut(id))
+            }
+            is Event.Ask -> {
+                pieces[Triple(e.id, e.item, e.at)] = e.piece
+                send(DropFrame.Get(e.id, e.item, e.at))
+            }
+            Event.Connecting -> {
+                offers.values.forEach { it.complete(null) }
+                offers.clear()
+                pieces.values.forEach { it.complete(ByteArray(0)) }
+                pieces.clear()
+                dropCurrent()
             }
             is Event.Start -> start(e)
             Event.Cancel -> current?.let {
@@ -124,8 +179,22 @@ class RemoteDrop(
             is Event.Frame -> when (val f = e.frame) {
                 is DropFrame.Get -> give(f)
                 is DropFrame.Done -> done(f)
+                // An answer after the wait ended: the agent can forget it.
+                is DropFrame.Offer -> if (offers.remove(f.id)?.complete(DraggedOut(f.id, f.items)) != true && f.items.isNotEmpty()) {
+                    send(DropFrame.Cancel(f.id))
+                }
+                is DropFrame.Data -> pieces.remove(Triple(f.id, f.item, f.at))?.complete(f.bytes)
                 else -> Unit
             }
+        }
+    }
+
+    private fun dropCurrent() {
+        current?.let {
+            close(it)
+            current = null
+            _progress.value = null
+            notify("Se ha cortado la conexión mientras se soltaba: no ha llegado al destino.")
         }
     }
 
@@ -232,5 +301,13 @@ class RemoteDrop(
         "E_DROP_BUSY" -> "Espera a que termine lo que se está soltando."
         "E_DROP_WRITE" -> "El destino no ha podido guardar lo soltado (¿disco lleno?)."
         else -> "No se ha podido soltar en el destino."
+    }
+
+    private companion object {
+        /** How long the agent may take to say what a drag out carries. */
+        const val DRAG_OUT_WAIT = 3_000L
+
+        /** How long one piece of a drag out may take. */
+        const val PIECE_WAIT = 30_000L
     }
 }
