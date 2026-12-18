@@ -52,9 +52,10 @@ import (
 //	                  [id u32, total u32]            new, of these kinds (Clip*; empty is text). It becomes
 //	                                                 the host's, without its content. agent -> client
 //	                                                 (version 6), with id and total: an image of that many
-//	                                                 bytes was copied in a window of a published app
+//	                                                 bytes was copied in a window of a published app; in
+//	                                                 the manual mode (AppsClipManual) a text too
 //	APPS_CLIP_GET     [kind u8, id u32, from u32     whoever pastes asks for the content; empty is the
-//	                  from version 6]                client's text. An image goes in pieces, each asked for
+//	                  from version 6]                client's text. An image, or an offered text, goes in pieces, each asked for
 //	                                                 once the one before is here, so that it never holds
 //	                                                 back the windows or the input. id is the offer's for
 //	                                                 an image of the host, and the agent's own, new in
@@ -62,9 +63,10 @@ import (
 //	APPS_CLIP_TEXT    text (UTF-8)                   client -> agent: the answer to APPS_CLIP_GET, empty if
 //	                                                 there is none to give; agent -> client: text copied in
 //	                                                 a window of a published app. At most MaxClipText
-//	APPS_CLIP_DATA    id u32, total u32, from u32,   the answer to APPS_CLIP_GET of an image (version 6): its
-//	                  bytes                          bytes from there on, at most ClipPiece. It is a PNG of
-//	                                                 at most MaxClipImage. total 0: there is none to give
+//	APPS_CLIP_DATA    id u32, total u32, from u32,   the answer to APPS_CLIP_GET of an image (version 6), or of
+//	                  bytes                          an offered text: its bytes from there on, at most
+//	                                                 ClipPiece. An image is a PNG of at most MaxClipImage.
+//	                                                 total 0: there is none to give
 //	APPS_SCREEN       window u32, w u16, h u16,      client -> agent: show the window on a screen of its own
 //	                  scale u16                      that nobody sees, its client area w×h logical pixels
 //	                                                 drawn at scale 120ths; w 0 puts it back where it was
@@ -86,6 +88,12 @@ const (
 	// AppsClipboard: text goes between the two clipboards, and images from
 	// version 6 on.
 	AppsClipboard uint8 = 1 << 1
+	// AppsClipManual: with AppsClipboard, the manual mode (ADR-0038): what is
+	// copied on the host is offered (APPS_CLIP_OFFER with kind, id and
+	// total, text too) instead of sent, and the client brings it with
+	// APPS_CLIP_GET, piece by piece as an image; the client offers its own
+	// only when the user chooses to.
+	AppsClipManual uint8 = 1 << 2
 )
 
 // APPS_READY flags.
@@ -93,6 +101,9 @@ const (
 	// AppsReadyClipboard: the host's clipboard can be shared, and the client
 	// asked for it.
 	AppsReadyClipboard uint8 = 1 << 0
+	// AppsReadyClipManual: the clipboard is shared in the manual mode the
+	// client asked for. An agent without it would send what is copied.
+	AppsReadyClipManual uint8 = 1 << 1
 )
 
 // APPS_HIDE flags.
