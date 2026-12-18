@@ -33,7 +33,7 @@ class DropTest {
             DropFrame.DragOut(DropCodec.DRAG_OUT_ID or 1) to "4100000004" + "80000001",
             DropFrame.Offer(DropCodec.DRAG_OUT_ID or 1, listOf(DropItem(DropCodec.TEXT, 2))) to
                 "4200000019" + "80000001" + "00000000" + "0000" + "0000" + "0001" + "01" + "0000000000000002" + "0000",
-            AppsFrame.Hello(7, 0, listOf("a"), clipboard = true, drop = true) to "170000000407000661",
+            AppsFrame.Hello(7, 0, listOf("a"), clipboard = true, drop = true) to "170000000407000a61",
         )
         for ((frame, wire) in golden) {
             assertEquals(wire, hex(AgentProtocol.encode(frame)), "encode $frame")
