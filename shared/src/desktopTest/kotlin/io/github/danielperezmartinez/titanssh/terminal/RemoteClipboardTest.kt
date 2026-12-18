@@ -1,5 +1,6 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
+import io.github.danielperezmartinez.titanssh.config.ClipboardMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -9,6 +10,8 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -58,9 +61,9 @@ class RemoteClipboardTest {
     private val notices = mutableListOf<String>()
     private val time = TestTimeSource()
 
-    private fun TestScope.session(id: String = "a"): RemoteClipboard {
+    private fun TestScope.session(id: String = "a", mode: ClipboardMode = ClipboardMode.AUTO): RemoteClipboard {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val c = RemoteClipboard(id, sent::add, notices::add, dispatcher, time) { clip }
+        val c = RemoteClipboard(id, sent::add, notices::add, dispatcher, time, mode) { clip }
         backgroundScope.launch(dispatcher) { c.run() }
         return c
     }
@@ -276,5 +279,74 @@ class RemoteClipboardTest {
     @Test
     fun the_text_stays_out_of_the_logs() {
         assertFalse("secreto" in AppsFrame.ClipText("secreto").toString())
+    }
+
+    private val readyManual = AppsFrame.Ready(6, AppsCodec.READY_CLIPBOARD or AppsCodec.READY_CLIP_MANUAL)
+
+    @Test
+    fun manual_offers_nothing_on_focus_and_gives_only_what_was_sent() = runTest {
+        val c = session(mode = ClipboardMode.MANUAL)
+        c.receive(readyManual)
+        clip.copy("secreto")
+        c.focus(1, true)
+        assertEquals(emptyList(), taken())
+        c.receive(AppsFrame.ClipGet())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipText("")), taken(), "not chosen, even in the windows")
+        assertTrue(c.sendToHost())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipOffer(AppsCodec.CLIP_TEXT)), taken())
+        c.receive(AppsFrame.ClipGet())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipText("secreto")), taken())
+        clip.copy("otro")
+        c.receive(AppsFrame.ClipGet())
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipText("")), taken(), "copied after sending")
+    }
+
+    @Test
+    fun manual_shows_the_host_copy_and_brings_it_only_when_asked() = runTest {
+        val c = session(mode = ClipboardMode.MANUAL)
+        c.receive(readyManual)
+        c.focus(1, true)
+        val text = "del host ñ".encodeToByteArray()
+        c.receive(AppsFrame.ClipOffer(AppsCodec.CLIP_TEXT, 7, text.size.toLong()))
+        assertEquals(emptyList(), taken())
+        assertEquals(HostClip(AppsCodec.CLIP_TEXT, text.size.toLong()), c.host.value)
+        assertNull(clip.text)
+        c.bring()
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipGet(AppsCodec.CLIP_TEXT, 7)), taken())
+        c.receive(AppsFrame.ClipData(7, text.size.toLong(), 0, text.copyOf(4)))
+        assertEquals(ClipTransfer(false, 4, text.size.toLong()), c.transfer.value)
+        assertEquals(listOf<AgentFrame>(AppsFrame.ClipGet(AppsCodec.CLIP_TEXT, 7, 4)), taken())
+        c.receive(AppsFrame.ClipData(7, text.size.toLong(), 4, text.copyOfRange(4, text.size)))
+        assertEquals("del host ñ", clip.text)
+        assertTrue(c.host.value!!.here)
+        assertNull(c.transfer.value)
+        c.focus(1, false)
+        c.focus(1, true)
+        assertEquals(emptyList(), taken(), "it does not go back")
+    }
+
+    @Test
+    fun manual_with_an_agent_that_does_not_keep_to_it_shares_nothing() = runTest {
+        val c = session(mode = ClipboardMode.MANUAL)
+        c.receive(AppsFrame.Ready(6, AppsCodec.READY_CLIPBOARD))
+        c.focus(1, true)
+        c.receive(AppsFrame.ClipText("sin pedirlo"))
+        assertNull(clip.text)
+        clip.copy("aquí")
+        assertFalse(c.sendToHost())
+        assertEquals(emptyList(), taken())
+        assertEquals(1, notices.size)
+    }
+
+    @Test
+    fun automatic_keeps_a_text_copied_while_away_for_the_panel() = runTest {
+        val c = session()
+        c.receive(ready6)
+        c.receive(AppsFrame.ClipText("luego"))
+        assertNull(clip.text)
+        assertEquals(HostClip(AppsCodec.CLIP_TEXT, 5), c.host.value)
+        c.bring()
+        assertEquals("luego", clip.text)
+        assertTrue(c.host.value!!.here)
     }
 }

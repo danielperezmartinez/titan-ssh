@@ -360,12 +360,26 @@ data class AppsSettings(
      */
     val hover: Boolean = true,
     /**
-     * Whether text and images go between this device's clipboard and the
-     * host's (ADR-0036, ADR-0038): what is copied in the session's windows comes here, and what
-     * is copied here goes only when it is pasted in them.
+     * How text and images go between this device's clipboard and the host's
+     * (ADR-0036, ADR-0038). Automatic: what is copied in the session's windows
+     * comes here, and what is copied here goes only when it is pasted in them.
+     * Documents of before it had a `clipboard` flag instead ([ConfigMigration]).
      */
-    val clipboard: Boolean = true,
+    val clipboardMode: ClipboardMode = ClipboardMode.AUTO,
 )
+
+/** How a session's clipboard is shared with the host's (ADR-0038). */
+@Serializable
+enum class ClipboardMode {
+    /** Pasting in the session's windows takes this device's; what is copied in them comes here. */
+    AUTO,
+
+    /** Each keeps its own: only what the user picks in the clipboard panel crosses. */
+    MANUAL,
+
+    /** Nothing crosses. */
+    OFF,
+}
 
 /** How sharp a remote desktop's image is against the bandwidth it takes (ADR-0029). */
 enum class DesktopQuality {
@@ -407,6 +421,8 @@ data class DesktopSettings(
     /** Where the user dragged the floating bar: 0..1 of the room left around it, across and down. */
     val barX: Float = 0.5f,
     val barY: Float = 0f,
+    /** How the clipboard is shared with the host's: manual, as a computer apart (ADR-0038). */
+    val clipboardMode: ClipboardMode = ClipboardMode.MANUAL,
 )
 
 /** The largest zoom of the remote desktop viewer. */

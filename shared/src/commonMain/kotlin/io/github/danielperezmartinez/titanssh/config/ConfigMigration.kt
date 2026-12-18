@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -28,7 +29,7 @@ object ConfigMigration {
         var current = document
         if (versionOf(current) < 2) current = v1ToV2(current)
         if (versionOf(current) < 3) current = v2ToV3(current)
-        return withoutRdpSessions(current)
+        return withClipboardModes(withoutRdpSessions(current))
     }
 
     /**
@@ -42,6 +43,29 @@ object ConfigMigration {
         val kept = sessions.filter { (it as? JsonObject)?.string("type") != "RDP" }
         if (kept.size == sessions.size) return document
         return JsonObject(document + ("sessions" to JsonArray(kept)))
+    }
+
+    /**
+     * A remote apps session's `clipboard` flag became its `clipboardMode`
+     * (ADR-0038): off stays off, on is automatic, as it shared before. Not a
+     * version step: an older app reading the document skips the new field and
+     * shares, as its default. The flag goes once read.
+     */
+    private fun withClipboardModes(document: JsonObject): JsonObject {
+        val sessions = document["sessions"]?.jsonArray ?: return document
+        var changed = false
+        val migrated = sessions.map { element ->
+            val session = element as? JsonObject ?: return@map element
+            val apps = session["apps"] as? JsonObject ?: return@map element
+            val flag = (apps["clipboard"] as? JsonPrimitive)?.booleanOrNull ?: return@map element
+            changed = true
+            val fields = apps.toMutableMap()
+            fields.remove("clipboard")
+            if ("clipboardMode" !in fields) fields["clipboardMode"] = JsonPrimitive(if (flag) "AUTO" else "OFF")
+            JsonObject(session + ("apps" to JsonObject(fields)))
+        }
+        if (!changed) return document
+        return JsonObject(document + ("sessions" to JsonArray(migrated)))
     }
 
     /**
