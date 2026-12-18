@@ -84,4 +84,3 @@ func boolState(b bool) uint32 {
 func (c *Conn) Drop(p image.Point, mimes []string, send func(mime string, w *os.File)) (wayland.DropResult, error) {
 	return wayland.Drop(c.wl, c.outs, c.Input(), p, mimes, send)
 }
-

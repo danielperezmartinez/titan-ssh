@@ -119,12 +119,12 @@ func Drop(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, mimes []string
 	if d.ls, err = c.Create(d.layerEvent, d.layer, 0, New{}, Object(d.surface), Object(out.ID), uint32(3), "titan-ssh-drop"); err != nil { // get_layer_surface, overlay
 		return 0, err
 	}
-	_ = c.Request(d.ls, 0, uint32(dragSize), uint32(dragSize))                  // set_size
-	_ = c.Request(d.ls, 1, uint32(1|4))                                          // set_anchor: top, left
-	_ = c.Request(d.ls, 2, int32(-1))                                            // set_exclusive_zone: ignore panels
-	_ = c.Request(d.ls, 3, int32(top), int32(0), int32(0), int32(left))          // set_margin
-	_ = c.Request(d.ls, 4, uint32(0))                                            // set_keyboard_interactivity: none
-	if err := c.Request(d.surface, 6); err != nil {                              // commit
+	_ = c.Request(d.ls, 0, uint32(dragSize), uint32(dragSize))          // set_size
+	_ = c.Request(d.ls, 1, uint32(1|4))                                 // set_anchor: top, left
+	_ = c.Request(d.ls, 2, int32(-1))                                   // set_exclusive_zone: ignore panels
+	_ = c.Request(d.ls, 3, int32(top), int32(0), int32(0), int32(left)) // set_margin
+	_ = c.Request(d.ls, 4, uint32(0))                                   // set_keyboard_interactivity: none
+	if err := c.Request(d.surface, 6); err != nil {                     // commit
 		return 0, err
 	}
 	serial, err := d.wait(evConfigure)
@@ -168,7 +168,7 @@ func Drop(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, mimes []string
 	for _, t := range mimes {
 		_ = c.Request(d.source, 0, t) // offer
 	}
-	_ = c.Request(d.source, 2, uint32(1|2))                                                        // set_actions: copy, move
+	_ = c.Request(d.source, 2, uint32(1|2))                                                                // set_actions: copy, move
 	if err := c.Request(d.device, 0, Object(d.source), Object(d.surface), Object(0), serial); err != nil { // start_drag
 		return 0, err
 	}
@@ -235,13 +235,13 @@ type dragEvent struct {
 }
 
 type drag struct {
-	c                                      *Conn
-	comp, shm, layer, seat, ddm            uint32
-	pointer, device, surface, ls, source   uint32
-	buf                                    *ShmBuffer
-	events                                 chan dragEvent
-	pressed                                bool
-	once                                   sync.Once
+	c                                    *Conn
+	comp, shm, layer, seat, ddm          uint32
+	pointer, device, surface, ls, source uint32
+	buf                                  *ShmBuffer
+	events                               chan dragEvent
+	pressed                              bool
+	once                                 sync.Once
 }
 
 func (d *drag) post(e dragEvent) {
@@ -349,7 +349,7 @@ func (d *drag) close() {
 	if d.buf != nil {
 		d.buf.Destroy()
 	}
-	destroy(d.device, 2) // release
+	destroy(d.device, 2)  // release
 	destroy(d.pointer, 1) // release
 	destroy(d.seat, 3)    // release
 	destroy(d.layer, 1)   // destroy (v3) is harmless on older: KWin has v4+
