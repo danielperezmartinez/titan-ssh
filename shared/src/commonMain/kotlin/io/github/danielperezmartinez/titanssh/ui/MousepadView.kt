@@ -68,7 +68,9 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -201,6 +203,7 @@ fun MousepadView(
         )
     }
     var hovering by remember { mutableStateOf(false) }
+    var surfaceAt by remember { mutableStateOf(Offset.Zero) }
 
     fun send(frame: AgentFrame) = tab.sendInput(frame)
 
@@ -326,6 +329,13 @@ fun MousepadView(
                         true
                     }
                     .onSizeChanged { surfaceSize = it }
+                    .onGloballyPositioned { surfaceAt = it.positionInRoot() }
+                    // Dropped on the desktop (ADR-0039): at the screen's pixel under the point.
+                    .acceptDrops(enabled = { remote != null && tab.desktopDrop?.enabled == true }) { x, y, items ->
+                        val vp = viewport(screenView.value, surfaceSize) ?: return@acceptDrops false
+                        val (sx, sy) = vp.toScreen(x - surfaceAt.x, y - surfaceAt.y)
+                        tab.desktopDrop?.drop(0, sx, sy, items) == true
+                    }
                     .then(
                         if (remote != null) {
                             Modifier.pointerInput(tab.id) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/drop"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 )
 
@@ -47,7 +48,9 @@ func runScreen(stateDir string) error {
 		return err
 	}
 	defer src.close()
-	return screen.Serve(stdio(), src.capturer, src.input, screen.Options{Clipboard: src.clipboard, Logf: clipLogf()})
+	return screen.Serve(stdio(), src.capturer, src.input, screen.Options{
+		Clipboard: src.clipboard, Logf: clipLogf(), DropDir: dropDir(), Drop: src.drop,
+	})
 }
 
 // clipLogf logs what goes wrong with the clipboard (never its content) to
@@ -75,7 +78,10 @@ type screenSource struct {
 	// clipboard is the desktop's clipboard, nil where it cannot be shared:
 	// «Pegar» then types the text (ADR-0038).
 	clipboard sharedclip.Backend
-	close     func()
+	// drop lets a drop go at a point of the frame (ADR-0039); nil leaves the
+	// files in the downloads folder.
+	drop  func(x, y int, c drop.Content) (uint8, error)
+	close func()
 }
 
 // registerViewer takes this process's viewer lock and returns its release.

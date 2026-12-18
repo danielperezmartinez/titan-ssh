@@ -43,6 +43,9 @@ class ScreenTransport(
     /** The clipboard shared with the desktop; null when the session does not share it. */
     var clipboard: RemoteClipboard? = null
 
+    /** What the user drops on the desktop (ADR-0039); null when the session takes no drops. */
+    var drop: RemoteDrop? = null
+
     /** Gets what the user should know about the clipboard, on the reader: it must not block. */
     var onNotice: (String) -> Unit = {}
 
@@ -77,7 +80,8 @@ class ScreenTransport(
                 null, ClipboardMode.OFF -> 0
                 ClipboardMode.AUTO -> ScreenCodec.HELLO_CLIPBOARD
                 ClipboardMode.MANUAL -> ScreenCodec.HELLO_CLIPBOARD or ScreenCodec.HELLO_CLIP_MANUAL
-            }
+            } or (if (drop != null) ScreenCodec.HELLO_DROP else 0)
+            drop?.connecting()
             send(AgentFrame.ScreenHello(ScreenCodec.VERSION, quality, flags))
             ch.output.collect { chunk ->
                 for (frame in decoder.feed(chunk)) {
@@ -87,6 +91,11 @@ class ScreenTransport(
                     }
                     if (frame is AppsFrame.Notice) {
                         if (frame.text.startsWith(CLIP_TOO_BIG)) onNotice(CLIP_TOO_BIG_TEXT)
+                        continue
+                    }
+                    if (frame is AppsFrame.Ready) drop?.ready(frame.flags)
+                    if (frame is DropFrame) {
+                        drop?.receive(frame)
                         continue
                     }
                     if (frame is AppsFrame.Ready || frame is AppsFrame.ClipOffer || frame is AppsFrame.ClipGet ||

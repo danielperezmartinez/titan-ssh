@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/drop"
 	"image"
 	"io"
 	"sync"
@@ -90,6 +91,13 @@ type Options struct {
 	ActiveInterval time.Duration
 	// HelloTimeout bounds the wait for SCREEN_HELLO.
 	HelloTimeout time.Duration
+	// DropDir is where what the client drops is kept until it is let go on
+	// the desktop (ADR-0039); empty: no drops.
+	DropDir string
+	// Drop lets a drop go at x, y of the frame: protocol.DropDone or
+	// DropRefused, or drop.ErrUnsupported. Nil leaves the files in the
+	// downloads folder.
+	Drop func(x, y int, c drop.Content) (uint8, error)
 	// Clipboard, if not nil, is the desktop's clipboard, shared when the
 	// client asks for it in SCREEN_HELLO.
 	Clipboard clip.Backend
@@ -152,7 +160,11 @@ type session struct {
 	readErr            error
 	// The clipboard (clip.go) and where its frames go.
 	clip *clip.Link
+	// What the client drops, nil until it asks.
+	drop *drop.Receiver
 	out  *writer
+	// dropper makes drop when the client asks; nil when the agent takes none.
+	dropper func() *drop.Receiver
 	// failed gets an error of a frame the reader sent.
 	failed chan error
 }
@@ -193,9 +205,30 @@ func Serve(conn io.ReadWriter, cap Capturer, input InputHandler, opt Options) er
 		Done: s.done,
 		Logf: opt.Logf,
 	})
+	if opt.DropDir != "" {
+		place := func(window uint32, x, y int, c drop.Content) (uint8, error) {
+			if window != 0 {
+				return protocol.DropRefused, nil
+			}
+			if opt.Drop == nil {
+				return 0, drop.ErrUnsupported
+			}
+			return opt.Drop(x, y, c)
+		}
+		s.dropper = func() *drop.Receiver {
+			return drop.NewReceiver(opt.DropDir, func(f protocol.Frame) error { return s.out.send(f) }, place)
+		}
+	}
 	if input != nil {
 		defer input.Release()
 	}
+	defer func() {
+		s.mu.Lock()
+		if s.drop != nil {
+			s.drop.Close()
+		}
+		s.mu.Unlock()
+	}()
 	go s.read(conn, input)
 
 	select {
@@ -518,6 +551,13 @@ func (s *session) handle(f protocol.Frame, input InputHandler) {
 		}
 	case protocol.TypeAppsClipOffer, protocol.TypeAppsClipText, protocol.TypeAppsClipGet, protocol.TypeAppsClipData:
 		s.clip.Handle(f)
+	case protocol.TypeAppsDrop, protocol.TypeAppsDropData, protocol.TypeAppsDropCancel:
+		s.mu.Lock()
+		r := s.drop
+		s.mu.Unlock()
+		if r != nil {
+			r.Handle(f)
+		}
 	case protocol.TypeScreenAck:
 		s.mu.Lock()
 		if f.Seq > s.acked {
@@ -556,6 +596,14 @@ func (s *session) hello2(f protocol.Frame) {
 			ready.Flags |= protocol.AppsReadyClipManual
 		}
 	}
+	s.mu.Lock()
+	if f.Flags&protocol.ScreenDrop != 0 && s.dropper != nil && s.drop == nil {
+		s.drop = s.dropper()
+	}
+	if s.drop != nil {
+		ready.Flags |= protocol.AppsReadyDrop
+	}
+	s.mu.Unlock()
 	if err := s.out.send(ready); err != nil {
 		select {
 		case s.failed <- err:

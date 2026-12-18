@@ -15,6 +15,9 @@ object ScreenCodec {
     /** [AgentFrame.ScreenHello.flags]: with [HELLO_CLIPBOARD], in the manual mode. */
     const val HELLO_CLIP_MANUAL = 2
 
+    /** [AgentFrame.ScreenHello.flags]: the user drops on the desktop (ADR-0039); `APPS_READY` answers with `READY_DROP`. */
+    const val HELLO_DROP = 4
+
     /** [AgentFrame.ScreenHello.quality]: lossless tiles only. */
     const val QUALITY_LOSSLESS = 0
 

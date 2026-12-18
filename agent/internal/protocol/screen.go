@@ -48,6 +48,9 @@ const (
 	// ScreenClipManual: with ScreenClipboard, the manual mode, as
 	// AppsClipManual.
 	ScreenClipManual uint8 = 1 << 1
+	// ScreenDrop: the client drops on the remote desktop (ADR-0039), with
+	// the drop frames and window 0; APPS_READY answers with AppsReadyDrop.
+	ScreenDrop uint8 = 1 << 2
 )
 
 // QualityAuto asks the agent to pick the JPEG quality from how fast frames are

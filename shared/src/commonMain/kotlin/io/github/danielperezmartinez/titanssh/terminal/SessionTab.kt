@@ -346,6 +346,14 @@ class SessionTab(
      * The clipboard shared with a remote desktop (ADR-0038), in the session's mode (manual by
      * default); null for the other types or when the session does not share it.
      */
+    /** What the user drops on a remote desktop (ADR-0039): with its clipboard shared, automatic or manual. */
+    val desktopDrop: RemoteDrop? =
+        if (resolved.session.type == SessionType.DESKTOP && resolved.session.desktop.clipboardMode != ClipboardMode.OFF) {
+            RemoteDrop(send = ::sendInput, notify = { _clipNotice.value = it })
+        } else {
+            null
+        }
+
     val desktopClipboard: RemoteClipboard? = when (val mode = resolved.session.desktop.clipboardMode) {
         ClipboardMode.OFF -> null
         else -> if (resolved.session.type == SessionType.DESKTOP) {
@@ -1119,15 +1127,18 @@ class SessionTab(
             _mousepad.value = MousepadStatus(ready = true)
         }
         transport.clipboard = desktopClipboard
+        transport.drop = desktopDrop
         transport.onNotice = { _clipNotice.value = it }
         screenLink = transport
         val pump = scope.launch { for (frame in inputQueue) transport.send(frame) }
         val clipboard = desktopClipboard?.let { scope.launch { it.run() } }
+        val drops = desktopDrop?.let { scope.launch { it.run() } }
         try {
             transport.run()
         } finally {
             pump.cancel()
             clipboard?.cancel()
+            drops?.cancel()
             screenLink = null
         }
         transport.unavailable?.let { return desktopFailed(it) }

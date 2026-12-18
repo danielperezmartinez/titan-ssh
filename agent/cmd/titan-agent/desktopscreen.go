@@ -41,7 +41,7 @@ func (h *desktopHelper) serveScreen(conn net.Conn) {
 	writeDesktopReply(conn, desktopReply{})
 	clipboard, closeClipboard := helperClipboard()
 	defer closeClipboard()
-	_ = screen.Serve(conn, capturer, inject.NewHandler(h.inj, &h.injMu), screen.Options{Clipboard: clipboard, Logf: clipLogf()})
+	_ = screen.Serve(conn, capturer, inject.NewHandler(h.inj, &h.injMu), screen.Options{Clipboard: clipboard, Logf: clipLogf(), DropDir: dropDir()})
 }
 
 // relayScreen serves --screen through the desktop helper, launching it first

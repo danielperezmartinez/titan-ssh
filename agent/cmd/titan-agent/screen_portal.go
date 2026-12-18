@@ -15,12 +15,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/apps"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/dbus"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/drop"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/graphical"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/pipewire"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/portal"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 )
 
@@ -214,12 +217,27 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	inj.Wheel = wheel
 	inj.LayoutKeysyms = s.Family() == graphical.FamilyGNOME
 	ok = true
-	return &screenSource{
+	src := &screenSource{
 		capturer:  comp,
 		input:     inject.NewHandler(inj, &mu),
 		clipboard: clipboard,
 		close:     cleanup,
-	}, nil
+	}
+	if s.Family() == graphical.FamilyKDE {
+		src.drop = kwinDrop(s, &mu, func(x, y int) (int, int, bool) {
+			node, px, py, ok := locate(x, y)
+			if !ok {
+				return 0, 0, false
+			}
+			for _, st := range streams {
+				if st.Node == node {
+					return st.X + int(math.Round(px)), st.Y + int(math.Round(py)), true
+				}
+			}
+			return 0, 0, false
+		})
+	}
+	return src, nil
 }
 
 // portalPart is one monitor of a portal session: a PipeWire stream.
@@ -285,5 +303,29 @@ func readPortalToken() string {
 func writePortalToken(tok string) {
 	if screenStateDir != "" {
 		writeTokenFile(screenStateDir, portalTokenFile, tok)
+	}
+}
+
+// kwinDrop lets a drop go on a KDE desktop (ADR-0039) with a drag of the
+// agent's own through KWin, as on a remote app window: desktop gives the
+// desktop's point under a point of the frame; mu holds the input meanwhile.
+// The connection to KWin is opened on the first drop.
+func kwinDrop(s graphical.Session, mu *sync.Mutex, desktop func(x, y int) (int, int, bool)) func(int, int, drop.Content) (uint8, error) {
+	var kw *kwin.Conn
+	return func(x, y int, c drop.Content) (uint8, error) {
+		dx, dy, ok := desktop(x, y)
+		if !ok {
+			return protocol.DropRefused, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if kw == nil {
+			var err error
+			if kw, err = kwin.Dial(wayland.SocketPath(s.RuntimeDir, s.WaylandDisplay)); err != nil {
+				kw = nil
+				return 0, drop.ErrUnsupported
+			}
+		}
+		return apps.WaylandDrop(kw.Drop, dx, dy, c)
 	}
 }
