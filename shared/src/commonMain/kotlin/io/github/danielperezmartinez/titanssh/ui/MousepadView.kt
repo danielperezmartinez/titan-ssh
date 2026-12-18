@@ -20,29 +20,31 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameNanos
-import io.github.danielperezmartinez.titanssh.config.DesktopSettings
-import io.github.danielperezmartinez.titanssh.config.MAX_DESKTOP_ZOOM
-import kotlin.math.abs
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -55,8 +57,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
-import androidx.compose.runtime.State
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -69,35 +69,40 @@ import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import io.github.danielperezmartinez.titanssh.terminal.ScreenView
-import io.github.danielperezmartinez.titanssh.terminal.ScreenViewport
-import io.github.danielperezmartinez.titanssh.terminal.drawScreenSurface
-import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.danielperezmartinez.titanssh.config.DesktopSettings
+import io.github.danielperezmartinez.titanssh.config.MAX_DESKTOP_ZOOM
 import io.github.danielperezmartinez.titanssh.terminal.AgentFrame
+import io.github.danielperezmartinez.titanssh.terminal.ConnectionQuality
 import io.github.danielperezmartinez.titanssh.terminal.InputKeys
+import io.github.danielperezmartinez.titanssh.terminal.KeyBarAction
 import io.github.danielperezmartinez.titanssh.terminal.KeyBarKey
 import io.github.danielperezmartinez.titanssh.terminal.MousepadMotion
 import io.github.danielperezmartinez.titanssh.terminal.MousepadStatus
 import io.github.danielperezmartinez.titanssh.terminal.MousepadTyping
-import io.github.danielperezmartinez.titanssh.terminal.ConnectionQuality
 import io.github.danielperezmartinez.titanssh.terminal.QualityGrade
+import io.github.danielperezmartinez.titanssh.terminal.ScreenView
+import io.github.danielperezmartinez.titanssh.terminal.ScreenViewport
 import io.github.danielperezmartinez.titanssh.terminal.SessionTab
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
 import io.github.danielperezmartinez.titanssh.terminal.TabStatus
+import io.github.danielperezmartinez.titanssh.terminal.drawScreenSurface
 import io.github.danielperezmartinez.titanssh.terminal.isAndroidRuntime
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import io.github.danielperezmartinez.titanssh.theme.TitanColors
 import io.github.danielperezmartinez.titanssh.theme.TitanDimens
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * A mouse pad tab (ADR-0016), or a remote desktop tab (ADR-0029), which is
@@ -138,6 +143,17 @@ fun MousepadView(
     val scope = rememberCoroutineScope()
     val motion = remember(tab.id) { MousepadMotion(tab.resolved.session.mousepad) }
     val hardwareTyping = remember(tab.id) { HardwareTyping() }
+    // The clipboard shared with a remote desktop (ADR-0038), and its panel.
+    val clip = tab.desktopClipboard
+    val clipKeys = remember(tab.id) { ClipboardKeys() }
+    val clipPanel by (clip?.panelOpen ?: MutableStateFlow(false)).collectAsState()
+    val clipNotice by tab.clipNotice.collectAsState()
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    if (clip != null) {
+        // In the automatic mode, coming back to the desktop offers what was copied here meanwhile.
+        LaunchedEffect(clip, windowFocused) { clip.focus(0, windowFocused) }
+        DisposableEffect(clip) { onDispose { clip.focus(0, false) } }
+    }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -297,6 +313,14 @@ fun MousepadView(
                             if (event.type == KeyEventType.KeyDown) controls?.let { it.onFullscreen(!it.fullscreen) }
                             return@onPreviewKeyEvent true
                         }
+                        clip?.let { c ->
+                            val taken = clipKeys.takes(
+                                event,
+                                onPanel = { c.showPanel() },
+                                onSendAndPaste = { scope.launch { sendAndPaste(c, ::send) } },
+                            )
+                            if (taken) return@onPreviewKeyEvent true
+                        }
                         val frames = hardwareTyping.frames(event) ?: return@onPreviewKeyEvent false
                         frames.forEach(::send)
                         true
@@ -423,6 +447,33 @@ fun MousepadView(
                         FloatingGlyph("[⌨]", onClick = { bottomShown = !bottomShown })
                     }
                 }
+                if (clip != null && clipPanel) {
+                    ClipboardPanel(
+                        clip,
+                        onClose = { clip.showPanel(false) },
+                        onSendAndPaste = { scope.launch { sendAndPaste(clip, ::send) } },
+                        modifier = Modifier.align(Alignment.TopCenter).padding(TitanDimens.SpaceSm)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+                clipNotice?.let { text ->
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).padding(TitanDimens.SpaceSm)
+                            .background(TitanColors.Canvas.copy(alpha = 0.92f))
+                            .padding(horizontal = TitanDimens.SpaceSm, vertical = TitanDimens.SpaceXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("[!]", style = MaterialTheme.typography.bodyLarge, color = TitanColors.Warning)
+                        Spacer(Modifier.width(TitanDimens.SpaceSm))
+                        Text(text, style = MaterialTheme.typography.bodySmall, color = TitanColors.Warning)
+                        Text(
+                            "[x]",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TitanColors.Mute,
+                            modifier = Modifier.clickable { tab.dismissClipNotice() }.padding(horizontal = TitanDimens.SpaceXs),
+                        )
+                    }
+                }
                 if (panelOpen && phone) {
                     ViewerPanel(
                         controls,
@@ -491,7 +542,14 @@ fun MousepadView(
                     keys = keyBar,
                     inTerminal = false,
                     sticky = typing.sticky,
-                    onKey = { key -> typing.press(key) { clipboard.getText()?.text } },
+                    onKey = { key ->
+                        if (key.action == KeyBarAction.Paste && clip != null && clip.active.value && clip.hasImageOnly()) {
+                            // An image cannot be typed: the destination's app pastes it from its clipboard.
+                            scope.launch { sendAndPaste(clip, ::send) }
+                        } else {
+                            typing.press(key) { clipboard.getText()?.text }
+                        }
+                    },
                     onConfigure = onConfigureKeyBar,
                     keyboardVisible = keyboardVisible,
                     onToggleKeyboard = {
@@ -504,6 +562,8 @@ fun MousepadView(
                     },
                     suggestions = softKeyboard.suggestions,
                     onToggleSuggestions = softKeyboard.onToggle.takeIf { softKeyboard.showToggle },
+                    onClipboard = clip?.let { c -> { c.showPanel() } },
+                    clipboardOpen = clipPanel,
                 )
                 SoftKeyboardCapture(
                     focusRequester = keyboardFocus,

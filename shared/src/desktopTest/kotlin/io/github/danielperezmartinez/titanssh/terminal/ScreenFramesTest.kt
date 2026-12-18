@@ -28,6 +28,7 @@ class ScreenFramesTest {
     fun frames_match_the_agents_bytes() {
         val golden = listOf(
             AgentFrame.ScreenHello(1, ScreenCodec.QUALITY_AUTO) to "0f0000000201ff",
+            AgentFrame.ScreenHello(2, 0, ScreenCodec.HELLO_CLIPBOARD or ScreenCodec.HELLO_CLIP_MANUAL) to "0f00000003020003",
             AgentFrame.ScreenSize(1280, 800) to "100000000405000320",
             AgentFrame.ScreenTile(64, 128, 64, 32, ScreenCodec.ENCODING_FILL, byteArrayOf(1, 2, 3)) to
                 "110000000c004000800040002000010203",

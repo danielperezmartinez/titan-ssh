@@ -332,6 +332,29 @@ class SessionTab(
     val remoteScreen: RemoteScreen? =
         if (resolved.session.type == SessionType.DESKTOP) RemoteScreen(::createScreenSurface) else null
 
+    private val _clipNotice = MutableStateFlow<String?>(null)
+
+    /** What a remote desktop tab's user should know about the shared clipboard, until dismissed. */
+    val clipNotice: StateFlow<String?> = _clipNotice.asStateFlow()
+
+    /** Takes away the shown [clipNotice]. */
+    fun dismissClipNotice() {
+        _clipNotice.value = null
+    }
+
+    /**
+     * The clipboard shared with a remote desktop (ADR-0038), in the session's mode (manual by
+     * default); null for the other types or when the session does not share it.
+     */
+    val desktopClipboard: RemoteClipboard? = when (val mode = resolved.session.desktop.clipboardMode) {
+        ClipboardMode.OFF -> null
+        else -> if (resolved.session.type == SessionType.DESKTOP) {
+            RemoteClipboard(id, send = ::sendInput, notify = { _clipNotice.value = it }, mode = mode)
+        } else {
+            null
+        }
+    }
+
     /** Whether this tab shows remote apps as windows (ADR-0034). */
     val isApps: Boolean get() = resolved.session.type == SessionType.APPS
 
@@ -1087,12 +1110,16 @@ class SessionTab(
             if (_status.value.phase != TabPhase.CONNECTED) markConnected()
             _mousepad.value = MousepadStatus(ready = true)
         }
+        transport.clipboard = desktopClipboard
+        transport.onNotice = { _clipNotice.value = it }
         screenLink = transport
         val pump = scope.launch { for (frame in inputQueue) transport.send(frame) }
+        val clipboard = desktopClipboard?.let { scope.launch { it.run() } }
         try {
             transport.run()
         } finally {
             pump.cancel()
+            clipboard?.cancel()
             screenLink = null
         }
         transport.unavailable?.let { return desktopFailed(it) }
