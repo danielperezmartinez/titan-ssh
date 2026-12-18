@@ -1,5 +1,8 @@
 package io.github.danielperezmartinez.titanssh.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.exponentialDecay
@@ -121,6 +124,8 @@ fun RemoteAppScreen(
     val keyboardFocus = remember { FocusRequester() }
     val typing = remember(tab.id) { StickyTyping(tab::sendInput) }
     val hardware = remember(tab.id) { HardwareTyping() }
+    val clipKeys = remember(tab.id) { ClipboardKeys() }
+    val clipPanel by (apps.clipboard?.panelOpen ?: MutableStateFlow(false)).collectAsState()
 
     var view by remember { mutableStateOf(IntSize.Zero) }
     // The user's zoom and the point of the area in the middle; null fits it.
@@ -226,6 +231,14 @@ fun RemoteAppScreen(
                 .background(Color.Black)
                 .focusRequester(surfaceFocus)
                 .onPreviewKeyEvent { event ->
+                    apps.clipboard?.let { clip ->
+                        val taken = clipKeys.takes(
+                            event,
+                            onPanel = { clip.showPanel() },
+                            onSendAndPaste = { scope.launch { sendAndPaste(clip, tab::sendInput) } },
+                        )
+                        if (taken) return@onPreviewKeyEvent true
+                    }
                     val frames = hardware.frames(event) ?: return@onPreviewKeyEvent false
                     lastInput = windowClock()
                     frames.forEach(tab::sendInput)
@@ -280,6 +293,16 @@ fun RemoteAppScreen(
                     }
                 }
             }
+            val clip = apps.clipboard
+            if (clip != null && clipPanel) {
+                ClipboardPanel(
+                    clip,
+                    onClose = { clip.showPanel(false) },
+                    onSendAndPaste = { scope.launch { sendAndPaste(clip, tab::sendInput) } },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(TitanDimens.SpaceSm)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
             if (!live) {
                 val lost = status.phase == TabPhase.DISCONNECTED || status.phase == TabPhase.FAILED
                 Column(
@@ -330,6 +353,8 @@ fun RemoteAppScreen(
                 }
             },
             suggestions = config.settings.keyboardSuggestions,
+            onClipboard = apps.clipboard?.let { clip -> { clip.showPanel() } },
+            clipboardOpen = clipPanel,
             onToggleSuggestions = if (config.settings.keyboardSuggestionsButton) {
                 { controller.setKeyboardSuggestions(!controller.state.value.settings.keyboardSuggestions) }
             } else {

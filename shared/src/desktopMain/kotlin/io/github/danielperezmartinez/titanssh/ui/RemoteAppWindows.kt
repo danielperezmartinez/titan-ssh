@@ -1,5 +1,15 @@
 package io.github.danielperezmartinez.titanssh.ui
 
+import io.github.danielperezmartinez.titanssh.terminal.RemoteClipboard
+import io.github.danielperezmartinez.titanssh.terminal.MousepadTyping
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import io.github.danielperezmartinez.titanssh.theme.TitanColors
+import io.github.danielperezmartinez.titanssh.theme.TitanTheme
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -136,7 +146,44 @@ fun RemoteAppWindows(
             RemoteWindow(send, apps, w.key, icon, live, pointer, onToggleHidden)
         }
     }
+    apps.clipboard?.let { clip ->
+        val open by clip.panelOpen.collectAsState()
+        if (open) ClipboardPanelWindow(clip, send)
+    }
 }
+
+/**
+ * [clip]'s panel as a small window of its own above the remote ones, as they may be small;
+ * "Enviar y pegar" pastes in the remote window that had the focus last.
+ */
+@Composable
+private fun ClipboardPanelWindow(clip: RemoteClipboard, send: (AgentFrame) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val keys = remember { ClipboardKeys() }
+    val state = rememberWindowState(position = WindowPosition.Aligned(Alignment.Center), size = DpSize(420.dp, 580.dp))
+    val sendAndPaste = { scope.launch { sendAndPaste(clip, send) }; Unit }
+    Window(
+        onCloseRequest = { clip.showPanel(false) },
+        state = state,
+        title = "Portapapeles",
+        alwaysOnTop = true,
+        onPreviewKeyEvent = { event ->
+            if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
+                clip.showPanel(false)
+                return@Window true
+            }
+            keys.takes(event, onPanel = { clip.showPanel(false) }, onSendAndPaste = sendAndPaste)
+        },
+    ) {
+        TitanTheme {
+            Box(Modifier.fillMaxSize().background(TitanColors.Canvas).verticalScroll(rememberScrollState())) {
+                ClipboardPanel(clip, onClose = { clip.showPanel(false) }, onSendAndPaste = sendAndPaste, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -165,6 +212,8 @@ private fun RemoteWindow(
     )
     val typing = remember { HardwareTyping() }
     val hideKey = remember { HideKey() }
+    val clipKeys = remember { ClipboardKeys() }
+    val scope = rememberCoroutineScope()
     val title = w.title + if (w.stale || !live) "  (reconectando)" else ""
     Window(
         onCloseRequest = { send { AppsFrame.Close(it) } },
@@ -174,6 +223,11 @@ private fun RemoteWindow(
         decoration = if (w.bare) WindowDecoration.Undecorated(BARE_RESIZE_BORDER) else WindowDecoration.SystemDefault,
         onPreviewKeyEvent = { event ->
             if (hideKey.takes(event) { onToggleHidden(current.appId) }) return@Window true
+            apps.clipboard?.let { clip ->
+                if (clipKeys.takes(event, onPanel = { clip.showPanel() }, onSendAndPaste = { scope.launch { sendAndPaste(clip, sendInput) } })) {
+                    return@Window true
+                }
+            }
             val frames = typing.frames(event) ?: return@Window false
             frames.forEach(sendInput)
             true
