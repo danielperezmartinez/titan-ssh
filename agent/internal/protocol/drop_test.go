@@ -22,6 +22,8 @@ var dropGolden = []struct {
 	{Frame{Type: TypeAppsDropData, Seq: 1, Item: 0, At: 0, Bytes: []byte("hi")}, "3e00000010" + "00000001" + "0000" + "0000000000000000" + "6869"},
 	{Frame{Type: TypeAppsDropDone, Seq: 1, Action: DropSaved, Reason: "/d"}, "3f00000007" + "00000001" + "02" + "2f64"},
 	{Frame{Type: TypeAppsDropCancel, Seq: 9}, "4000000004" + "00000009"},
+	{Frame{Type: TypeAppsDragOut, Seq: DragOutID | 1}, "4100000004" + "80000001"},
+	{Frame{Type: TypeAppsDragOffer, Seq: DragOutID | 1, Items: []DropItem{{Kind: DropText, Size: 2}}}, "4200000019" + "80000001" + "00000000" + "0000" + "0000" + "0001" + "01" + "0000000000000002" + "0000"},
 }
 
 func TestDropFramesGolden(t *testing.T) {
@@ -55,7 +57,7 @@ func TestDropFramesTooShort(t *testing.T) {
 	for _, g := range dropGolden {
 		b, _ := hex.DecodeString(g.hex)
 		p := b[headerSize:]
-		if _, err := decodePayload(g.f.Type, p[:len(p)-1]); err == nil && g.f.Type == TypeAppsDrop {
+		if _, err := decodePayload(g.f.Type, p[:len(p)-1]); err == nil && (g.f.Type == TypeAppsDrop || g.f.Type == TypeAppsDragOffer) {
 			t.Errorf("%v: a cut item list decoded", g.f.Type)
 		}
 		if _, err := decodePayload(g.f.Type, p[:3]); err == nil {

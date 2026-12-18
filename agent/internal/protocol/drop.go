@@ -27,6 +27,12 @@ import (
 //	                  detail (UTF-8)                 the folder for DropSaved, a `<code> <message>` for
 //	                                                 DropFailed
 //	APPS_DROP_CANCEL  id u32                         client -> agent: the user gave up the drop
+//	APPS_DRAG_OUT     id u32                         client -> agent: a drag that began in a window left it
+//	                                                 with the button held; the agent takes it from the host
+//	APPS_DRAG_OFFER   as APPS_DROP, with window,     agent -> client: what that drag carries; no items when
+//	                  x and y 0                      nothing was dragged. The client asks for the items with
+//	                                                 APPS_DROP_GET, and the agent answers APPS_DROP_DATA: ids
+//	                                                 of a drag out have DragOutID set
 
 // Drop item kinds.
 const (
@@ -63,13 +69,16 @@ type DropItem struct {
 	Name string
 }
 
-func isDrop(t Type) bool { return t >= TypeAppsDrop && t <= TypeAppsDropCancel }
+// DragOutID marks the ids of drags out, which the client numbers.
+const DragOutID uint32 = 1 << 31
+
+func isDrop(t Type) bool { return t >= TypeAppsDrop && t <= TypeAppsDragOffer }
 
 func encodeDrop(f Frame) []byte {
 	be := binary.BigEndian
 	b := be.AppendUint32(nil, f.Seq)
 	switch f.Type {
-	case TypeAppsDrop:
+	case TypeAppsDrop, TypeAppsDragOffer:
 		b = be.AppendUint32(b, f.Window)
 		b = be.AppendUint16(b, uint16(f.X))
 		b = be.AppendUint16(b, uint16(f.Y))
@@ -93,13 +102,13 @@ func encodeDrop(f Frame) []byte {
 
 func decodeDrop(f Frame, p []byte) (Frame, error) {
 	be := binary.BigEndian
-	need := map[Type]int{TypeAppsDrop: 14, TypeAppsDropGet: 14, TypeAppsDropData: 14, TypeAppsDropDone: 5, TypeAppsDropCancel: 4}[f.Type]
+	need := map[Type]int{TypeAppsDrop: 14, TypeAppsDragOffer: 14, TypeAppsDropGet: 14, TypeAppsDropData: 14, TypeAppsDropDone: 5, TypeAppsDropCancel: 4, TypeAppsDragOut: 4}[f.Type]
 	if len(p) < need {
 		return f, io.ErrUnexpectedEOF
 	}
 	f.Seq = be.Uint32(p)
 	switch f.Type {
-	case TypeAppsDrop:
+	case TypeAppsDrop, TypeAppsDragOffer:
 		f.Window = be.Uint32(p[4:])
 		f.X, f.Y = int(be.Uint16(p[8:])), int(be.Uint16(p[10:]))
 		n := int(be.Uint16(p[12:]))

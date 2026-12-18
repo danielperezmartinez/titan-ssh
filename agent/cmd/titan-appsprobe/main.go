@@ -259,6 +259,11 @@ func main() {
 			send(protocol.Frame{Type: protocol.TypeKey, Key: uint16(atoi16(args[0])), Mods: uint8(atoi16(args[1])), Action: protocol.ActionPress})
 		case "close":
 			send(protocol.Frame{Type: protocol.TypeAppsClose, Window: target().num})
+		case "dragout":
+			// dragout:<n>: the pointer left a window with the button held (after down, move)
+			n, err := strconv.ParseUint(args[0], 10, 31)
+			check(err)
+			send(protocol.Frame{Type: protocol.TypeAppsDragOut, Seq: protocol.DragOutID | uint32(n)})
 		case "drop":
 			// drop:<app>,<x>,<y>,<file>... or drop:<app>,<x>,<y>,=<text>
 			dropping = nil
@@ -364,6 +369,42 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 		logf("shown on the host: %d", f.Flags)
 	case protocol.TypeAppsNotice:
 		logf("notice: %s", f.Reason)
+	case protocol.TypeAppsDragOffer:
+		logf("drag out %d: %d items", f.Seq&^protocol.DragOutID, len(f.Items))
+		dragged = f.Items
+		dir := filepath.Join(cursorDir, "dragout")
+		_ = os.RemoveAll(dir)
+		check(os.MkdirAll(dir, 0o755))
+		for i, it := range f.Items {
+			logf("  item %d: kind %d, %d bytes, %q", i, it.Kind, it.Size, it.Name)
+			if it.Kind == protocol.DropFolder {
+				check(os.MkdirAll(filepath.Join(dir, filepath.FromSlash(it.Name)), 0o755))
+			} else if it.Size > 0 {
+				// Not from this loop: an in-process agent's pipes have no buffer.
+				go send(protocol.Frame{Type: protocol.TypeAppsDropGet, Seq: f.Seq, Item: uint16(i)})
+			}
+		}
+	case protocol.TypeAppsDropData:
+		if f.Seq&protocol.DragOutID == 0 || int(f.Item) >= len(dragged) {
+			return
+		}
+		it := dragged[f.Item]
+		name := it.Name
+		if it.Kind == protocol.DropText {
+			name = "texto.txt"
+		}
+		p := filepath.Join(cursorDir, "dragout", filepath.FromSlash(name))
+		w, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY, 0o644)
+		check(err)
+		_, _ = w.WriteAt(f.Bytes, int64(f.At))
+		w.Close()
+		if len(f.Bytes) == 0 {
+			logf("drag out item %d: the host gave no bytes", f.Item)
+		} else if next := f.At + uint64(len(f.Bytes)); next < it.Size {
+			go send(protocol.Frame{Type: protocol.TypeAppsDropGet, Seq: f.Seq, Item: f.Item, At: next})
+		} else {
+			logf("drag out item %d: read in %s", f.Item, p)
+		}
 	case protocol.TypeAppsDropGet:
 		d := protocol.Frame{Type: protocol.TypeAppsDropData, Seq: f.Seq, Item: f.Item, At: f.At}
 		if int(f.Item) < len(dropping) && f.At < uint64(len(dropping[f.Item])) {
@@ -381,6 +422,7 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 var (
 	dropping [][]byte
 	dropDir  string
+	dragged  []protocol.DropItem // what a drag out carries
 )
 
 // clipText is the probe's clipboard (a test text), given when the host pastes.

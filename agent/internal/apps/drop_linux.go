@@ -32,3 +32,22 @@ func WaylandDrop(dropAt func(image.Point, []string, func(string, *os.File)) (way
 	}
 	return protocol.DropDone, nil
 }
+
+// Catch takes the drag going on at x, y with KWin's pointer (wayland.Catch).
+func (k *KDE) Catch(x, y int) (*drop.Offer, error) {
+	return WaylandCatch(k.kw.Catch, x, y)
+}
+
+// WaylandCatch takes a drag at x, y through a wayland.Catch of the caller's.
+func WaylandCatch(catch func(image.Point, func([]string) []string, func(string) int) (*wayland.Caught, error), x, y int) (*drop.Offer, error) {
+	got, err := catch(image.Pt(x, y), drop.Wanted, drop.Limit)
+	switch {
+	case err == wayland.ErrNoDrag:
+		return nil, drop.ErrUnsupported
+	case err != nil:
+		return nil, err
+	case got == nil:
+		return nil, nil
+	}
+	return drop.NewOffer(got.Data)
+}

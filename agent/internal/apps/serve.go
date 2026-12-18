@@ -208,7 +208,8 @@ type server struct {
 	// The client's clipboard, while it shares it (clipboard.go).
 	clip *clip.Link
 	// What the client drops (drop.go), under mu; nil until it asks.
-	drop *drop.Receiver
+	drop   *drop.Receiver
+	offers *drop.Offers
 	// Windows for a screen of their own, in order (phone.go).
 	screens chan screenOrder
 	// What the client hides from the host's monitors (hide.go).

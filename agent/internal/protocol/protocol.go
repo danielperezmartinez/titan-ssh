@@ -94,6 +94,8 @@ const (
 	TypeAppsDropData   Type = 62 // client -> agent
 	TypeAppsDropDone   Type = 63 // agent -> client
 	TypeAppsDropCancel Type = 64 // client -> agent
+	TypeAppsDragOut    Type = 65 // client -> agent
+	TypeAppsDragOffer  Type = 66 // agent -> client
 )
 
 // ErrUnknownType and ErrFrameTooLarge are protocol violations from a peer.

@@ -84,3 +84,9 @@ func boolState(b bool) uint32 {
 func (c *Conn) Drop(p image.Point, mimes []string, send func(mime string, w *os.File)) (wayland.DropResult, error) {
 	return wayland.Drop(c.wl, c.outs, c.Input(), p, mimes, send)
 }
+
+// Catch takes a drag of the host's going on under the pointer at p
+// (wayland.Catch).
+func (c *Conn) Catch(p image.Point, want func([]string) []string, limit func(string) int) (*wayland.Caught, error) {
+	return wayland.Catch(c.wl, c.outs, c.Input(), p, want, limit)
+}

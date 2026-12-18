@@ -12,6 +12,15 @@ type Dropper interface {
 	Drop(x, y int, c drop.Content) (uint8, error)
 }
 
+// Catcher is a Backend that can take a drag going on on the host, to give it
+// to the client (ADR-0039).
+type Catcher interface {
+	// Catch takes the drag under the pointer at x, y of the desktop, and
+	// leaves it to be cancelled by the button's release: nil when there is
+	// none, or drop.ErrUnsupported.
+	Catch(x, y int) (*drop.Offer, error)
+}
+
 // shareDrop starts taking the client's drops, when it asked for it and has
 // somewhere to put them, and reports whether it does.
 func (s *server) shareDrop(on bool) bool {
@@ -21,7 +30,9 @@ func (s *server) shareDrop(on bool) bool {
 		return s.drop != nil
 	}
 	if s.drop == nil {
-		s.drop = drop.NewReceiver(s.opt.DropDir, func(f protocol.Frame) error { return s.out.emit(f) }, s.placeDrop)
+		emit := func(f protocol.Frame) error { return s.out.emit(f) }
+		s.drop = drop.NewReceiver(s.opt.DropDir, emit, s.placeDrop)
+		s.offers = drop.NewOffers(emit)
 	}
 	return true
 }
@@ -29,9 +40,42 @@ func (s *server) shareDrop(on bool) bool {
 // handleDrop takes a drop frame; false for any other.
 func (s *server) handleDrop(f protocol.Frame) bool {
 	s.mu.Lock()
-	r := s.drop
+	r, o := s.drop, s.offers
 	s.mu.Unlock()
-	return r != nil && r.Handle(f)
+	if r == nil {
+		return false
+	}
+	if f.Type == protocol.TypeAppsDragOut {
+		go s.dragOut(f.Seq)
+		return true
+	}
+	return o.Handle(f) || r.Handle(f)
+}
+
+// dragOut takes the drag the client's pointer carried out of a window, where
+// the host's pointer still is, and offers it to the client. The host's
+// button goes up at the end: the drag ends there, cancelled.
+func (s *server) dragOut(id uint32) {
+	s.mu.Lock()
+	offers := s.offers
+	s.mu.Unlock()
+	var o *drop.Offer
+	if c, ok := s.b.(Catcher); ok && id&protocol.DragOutID != 0 {
+		s.inputMu.Lock()
+		num, x, y, valid := s.ptrWin, s.ptrX, s.ptrY, s.ptrValid
+		s.inputMu.Unlock()
+		if hx, hy, in := s.hostPoint(num, x, y, false); valid && in {
+			s.inputMu.Lock()
+			var err error
+			if o, err = c.Catch(hx, hy); err != nil {
+				debugf("apps: taking a drag out: %v", err)
+				o = nil
+			}
+			_ = s.b.Input().Button(protocol.ButtonLeft, false)
+			s.inputMu.Unlock()
+		}
+	}
+	_ = offers.Add(id, o)
 }
 
 // placeDrop lets a drop go at x, y of window num's frame. The client's input
