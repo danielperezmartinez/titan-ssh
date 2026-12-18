@@ -293,7 +293,14 @@ private fun RemoteWindow(
             send { AppsFrame.Resize(it, view.width.coerceIn(1, 0xFFFF), view.height.coerceIn(1, 0xFFFF)) }
         }
 
-        Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }) {
+        val drop = apps.drop
+        Box(
+            Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }
+                .droppable(enabled = { drop?.enabled == true && !current.stale && live }) { x, y, items ->
+                    val n = number() ?: return@droppable false
+                    drop?.drop(n, current.content.x + x, current.content.y + y, items) == true
+                },
+        ) {
             Canvas(
                 Modifier.fillMaxSize().pointerInput(key) {
                     remoteMouse(current = { current.content.x to current.content.y }, shownPointer, mover) { frame -> sendWith(frame, ::send, sendInput) }
@@ -311,6 +318,7 @@ private fun RemoteWindow(
                     )
                 }
             }
+            if (drop != null) DropProgressBar(drop, Modifier.align(androidx.compose.ui.Alignment.BottomStart))
         }
 
         // The menus that stick out of the remote window, beside this one.

@@ -32,6 +32,8 @@ class AppsTransport(
     private val hover: Boolean,
     /** How text and images go between the two clipboards (ADR-0038). */
     private val clipboard: ClipboardMode,
+    /** Whether the user can drop on the windows (ADR-0039). */
+    private val drop: Boolean = false,
     /** Called once the agent answers, on the reader: it must not block. */
     private val onReady: () -> Unit,
 ) {
@@ -70,7 +72,7 @@ class AppsTransport(
         val decoder = AgentProtocol.FrameDecoder()
         var refusal: String? = null
         try {
-            send(AppsFrame.Hello(AppsCodec.VERSION, quality, apps, hover, clipboard != ClipboardMode.OFF, clipboard == ClipboardMode.MANUAL))
+            send(AppsFrame.Hello(AppsCodec.VERSION, quality, apps, hover, clipboard != ClipboardMode.OFF, clipboard == ClipboardMode.MANUAL, drop))
             send(AppsFrame.Catalog())
             ch.output.collect { chunk ->
                 for (frame in decoder.feed(chunk)) {

@@ -234,18 +234,20 @@ func (r *Receiver) next(t *transfer) {
 		t.have = 0
 		switch it.Kind {
 		case protocol.DropFolder:
-			if err := os.MkdirAll(t.path(it.Name), 0o700); err != nil {
+			// Inside the drop's own folder (0700): with the modes a file
+			// of the user's has, which an app that copies it keeps.
+			if err := os.MkdirAll(t.path(it.Name), 0o755); err != nil {
 				r.end(t, protocol.DropFailed, NoticeWrite+" "+err.Error())
 				return
 			}
 			continue
 		case protocol.DropFile:
 			p := t.path(it.Name)
-			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 				r.end(t, protocol.DropFailed, NoticeWrite+" "+err.Error())
 				return
 			}
-			fl, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			fl, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 			if err != nil {
 				r.end(t, protocol.DropFailed, NoticeWrite+" "+err.Error())
 				return

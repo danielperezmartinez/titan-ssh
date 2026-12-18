@@ -51,6 +51,7 @@ func main() {
 	runtimeDir := flag.String("runtime-dir", os.Getenv("XDG_RUNTIME_DIR"), "with -display: where its socket and pipewire-0 are")
 	bus := flag.String("bus", "", "with -display: its session bus address")
 	listen := flag.String("listen", "", "with -display: serve it to the clients that connect to this loopback address, and drive nothing")
+	flag.StringVar(&dropDir, "drop-dir", "", "with -display: keep what is dropped in this folder (ADR-0039); empty: no drops")
 	flag.Parse()
 	cursorDir = *out
 	if *listen != "" {
@@ -114,7 +115,7 @@ func main() {
 	}()
 
 	apps := strings.ReplaceAll(*publish, ",", "\n")
-	helloFlags := protocol.AppsClipboard
+	helloFlags := protocol.AppsClipboard | protocol.AppsDrop
 	if *hover {
 		helloFlags |= protocol.AppsHover
 	}
@@ -258,6 +259,22 @@ func main() {
 			send(protocol.Frame{Type: protocol.TypeKey, Key: uint16(atoi16(args[0])), Mods: uint8(atoi16(args[1])), Action: protocol.ActionPress})
 		case "close":
 			send(protocol.Frame{Type: protocol.TypeAppsClose, Window: target().num})
+		case "drop":
+			// drop:<app>,<x>,<y>,<file>... or drop:<app>,<x>,<y>,=<text>
+			dropping = nil
+			var items []protocol.DropItem
+			for _, a := range args[3:] {
+				if t, ok := strings.CutPrefix(a, "="); ok {
+					dropping = append(dropping, []byte(t))
+					items = append(items, protocol.DropItem{Kind: protocol.DropText, Size: uint64(len(t))})
+					continue
+				}
+				data, err := os.ReadFile(a)
+				check(err)
+				dropping = append(dropping, data)
+				items = append(items, protocol.DropItem{Kind: protocol.DropFile, Size: uint64(len(data)), Name: filepath.Base(a)})
+			}
+			send(protocol.Frame{Type: protocol.TypeAppsDrop, Seq: 1, Window: target().num, X: atoi16(args[1]), Y: atoi16(args[2]), Items: items})
 		default:
 			fail("unknown step " + verb)
 		}
@@ -347,8 +364,24 @@ func handle(f protocol.Frame, windows map[uint32]*win, send func(protocol.Frame)
 		logf("shown on the host: %d", f.Flags)
 	case protocol.TypeAppsNotice:
 		logf("notice: %s", f.Reason)
+	case protocol.TypeAppsDropGet:
+		d := protocol.Frame{Type: protocol.TypeAppsDropData, Seq: f.Seq, Item: f.Item, At: f.At}
+		if int(f.Item) < len(dropping) && f.At < uint64(len(dropping[f.Item])) {
+			b := dropping[f.Item][f.At:]
+			d.Bytes = b[:min(len(b), protocol.ClipPiece)]
+		}
+		send(d)
+	case protocol.TypeAppsDropDone:
+		logf("drop done: result %d %q", f.Action, f.Reason)
 	}
 }
+
+// dropping is what the probe drops, item by item; dropDir where the host
+// keeps what it is given.
+var (
+	dropping [][]byte
+	dropDir  string
+)
 
 // clipText is the probe's clipboard (a test text), given when the host pastes.
 var clipText string

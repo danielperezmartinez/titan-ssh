@@ -40,6 +40,9 @@ const btnLeft = 0x110
 // dragSize is the side of the surface the drag starts from, in logical pixels.
 const dragSize = 8
 
+// acceptTimeout bounds the wait for the app beneath to accept a type.
+const acceptTimeout = 1500 * time.Millisecond
+
 // dropTimeout bounds every wait for the compositor, and the app's reading of
 // what was dropped.
 const dropTimeout = 5 * time.Second
@@ -87,7 +90,7 @@ func Drop(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, mimes []string
 		return 0, errors.New("wayland: the drop point is on no monitor")
 	}
 
-	d := &drag{c: c, events: make(chan dragEvent, 16)}
+	d := &drag{c: c, ptr: ptr, events: make(chan dragEvent, 16)}
 	defer d.close()
 	if d.comp, _, err = c.Bind(compG, 4, nil); err != nil {
 		return 0, err
@@ -95,10 +98,10 @@ func Drop(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, mimes []string
 	if d.shm, _, err = c.Bind(shmG, 1, nil); err != nil {
 		return 0, err
 	}
-	if d.layer, _, err = c.Bind(layerG, 1, nil); err != nil {
+	if d.layer, d.layerVersion, err = c.Bind(layerG, 3, nil); err != nil {
 		return 0, err
 	}
-	if d.seat, _, err = c.Bind(seatG, 5, nil); err != nil {
+	if d.seat, d.seatVersion, err = c.Bind(seatG, 5, nil); err != nil {
 		return 0, err
 	}
 	if d.ddm, _, err = c.Bind(ddmG, 3, nil); err != nil {
@@ -184,11 +187,19 @@ func Drop(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, mimes []string
 	if err := c.Roundtrip(); err != nil {
 		return 0, err
 	}
-	// A move makes the compositor look again under the pointer.
-	_ = ptr.PointerMotionAbsolute(0, fx+1, fy)
-	time.Sleep(30 * time.Millisecond)
+	// Moves make the compositor look again under the pointer, and give the
+	// app beneath the motion it waits for before it accepts a type; Qt takes
+	// a while. Without an accepted type the release only cancels.
+	deadline := time.Now().Add(acceptTimeout)
+	for i := 0; time.Now().Before(deadline); i++ {
+		_ = ptr.PointerMotionAbsolute(0, fx+float64(i%2), fy)
+		_ = c.Roundtrip()
+		if d.accepted() {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	_ = ptr.PointerMotionAbsolute(0, fx, fy)
-	time.Sleep(60 * time.Millisecond)
 	_ = c.Roundtrip()
 	d.pressed = false
 	if err := ptr.PointerButton(btnLeft, false); err != nil {
@@ -241,7 +252,17 @@ type drag struct {
 	buf                                  *ShmBuffer
 	events                               chan dragEvent
 	pressed                              bool
+	seatVersion, layerVersion            uint32
+	ptr                                  DragPointer
+	mu                                   sync.Mutex
+	target                               bool // the app beneath accepts a type
 	once                                 sync.Once
+}
+
+func (d *drag) accepted() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.target
 }
 
 func (d *drag) post(e dragEvent) {
@@ -327,6 +348,10 @@ func (d *drag) sourceEvent(op uint16, m *Message, send func(string, *os.File)) {
 			_ = w.SetWriteDeadline(time.Now().Add(dropTimeout))
 			send(mime, w)
 		}()
+	case 0: // target: the type the app beneath would take, or none
+		d.mu.Lock()
+		d.target = m.String() != ""
+		d.mu.Unlock()
 	case 2: // cancelled
 		d.post(dragEvent{kind: evCancelled})
 	case 4: // dnd_finished
@@ -337,9 +362,19 @@ func (d *drag) sourceEvent(op uint16, m *Message, send func(string, *os.File)) {
 // close takes every object away, and lets the button go if a failure left it
 // pressed.
 func (d *drag) close() {
+	if d.pressed {
+		_ = d.ptr.PointerButton(btnLeft, false)
+	}
 	destroy := func(id uint32, op uint16) {
 		if id != 0 {
 			_ = d.c.Request(id, op)
+			d.c.Forget(id)
+		}
+	}
+	// Globals without a destructor in the version bound are only forgotten:
+	// a request they do not have would end the connection.
+	forget := func(id uint32) {
+		if id != 0 {
 			d.c.Forget(id)
 		}
 	}
@@ -349,11 +384,23 @@ func (d *drag) close() {
 	if d.buf != nil {
 		d.buf.Destroy()
 	}
-	destroy(d.device, 2)  // release
-	destroy(d.pointer, 1) // release
-	destroy(d.seat, 3)    // release
-	destroy(d.layer, 1)   // destroy (v3) is harmless on older: KWin has v4+
-	destroy(d.ddm, 0xffff)
-	destroy(d.shm, 0xffff)
-	destroy(d.comp, 0xffff)
+	destroy(d.device, 2) // release (v2, the manager's version 3)
+	if d.seatVersion >= 3 {
+		destroy(d.pointer, 1) // release
+	} else {
+		forget(d.pointer)
+	}
+	if d.seatVersion >= 5 {
+		destroy(d.seat, 3) // release
+	} else {
+		forget(d.seat)
+	}
+	if d.layerVersion >= 3 {
+		destroy(d.layer, 1)
+	} else {
+		forget(d.layer)
+	}
+	forget(d.ddm)
+	forget(d.shm)
+	forget(d.comp)
 }

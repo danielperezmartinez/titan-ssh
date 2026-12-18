@@ -360,13 +360,18 @@ class SessionTab(
 
     /** The windows of a remote apps tab (ADR-0034); null for the other types. */
     val remoteApps: RemoteApps? =
-        if (resolved.session.type == SessionType.APPS) RemoteApps(sharedClipboard(), ::createScreenSurface) else null
+        if (resolved.session.type == SessionType.APPS) RemoteApps(sharedClipboard(), ::createScreenSurface, appsDrop()) else null
 
     /** The clipboard shared with a remote apps session's host (ADR-0036, ADR-0038), if it shares it. */
     private fun sharedClipboard(): RemoteClipboard? = when (val mode = resolved.session.apps.clipboardMode) {
         ClipboardMode.OFF -> null
         else -> RemoteClipboard(id, send = ::sendInput, notify = { remoteApps?.notify(it) }, mode = mode)
     }
+
+    /** What the user drops on a remote apps session's windows (ADR-0039): with the clipboard shared, automatic or manual. */
+    private fun appsDrop(): RemoteDrop? =
+        if (resolved.session.apps.clipboardMode == ClipboardMode.OFF) null
+        else RemoteDrop(send = ::sendInput, notify = { remoteApps?.notify(it) })
 
     /** Whether this tab is a terminal: not a mouse pad nor a file browser. */
     val isTerminal: Boolean get() = resolved.session.type == SessionType.TERMINAL
@@ -1143,18 +1148,20 @@ class SessionTab(
         while (inputQueue.tryReceive().isSuccess) {
             continue
         }
-        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps.value.map { it.id }, resolved.session.apps.hover, resolved.session.apps.clipboardMode) {
+        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps.value.map { it.id }, resolved.session.apps.hover, resolved.session.apps.clipboardMode, apps.drop != null) {
             if (_status.value.phase != TabPhase.CONNECTED) markConnected()
             _mousepad.value = MousepadStatus(ready = true)
         }
         appsLink = transport
         val pump = scope.launch { for (frame in inputQueue) transport.send(frame) }
         val clipboard = apps.clipboard?.let { scope.launch { it.run() } }
+        val drops = apps.drop?.let { scope.launch { it.run() } }
         try {
             transport.run()
         } finally {
             pump.cancel()
             clipboard?.cancel()
+            drops?.cancel()
             appsLink = null
         }
         transport.unavailable?.let { return appsFailed(it) }
@@ -1182,7 +1189,7 @@ class SessionTab(
         sendInput(
             AppsFrame.Hello(
                 AppsCodec.VERSION, appsQuality(), ids, resolved.session.apps.hover,
-                clipboard != ClipboardMode.OFF, clipboard == ClipboardMode.MANUAL,
+                clipboard != ClipboardMode.OFF, clipboard == ClipboardMode.MANUAL, remoteApps?.drop != null,
             ),
         )
     }

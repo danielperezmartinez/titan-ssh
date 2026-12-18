@@ -95,6 +95,11 @@ object AgentProtocol {
         APPS_HIDE(44),
         APPS_SHOWN(45),
         APPS_CLIP_DATA(46),
+        APPS_DROP(60),
+        APPS_DROP_GET(61),
+        APPS_DROP_DATA(62),
+        APPS_DROP_DONE(63),
+        APPS_DROP_CANCEL(64),
         ;
 
         companion object {
@@ -211,6 +216,8 @@ object AgentProtocol {
         Type.APPS_ACTION, Type.APPS_READY, Type.APPS_CLIP_OFFER, Type.APPS_CLIP_GET, Type.APPS_CLIP_TEXT,
         Type.APPS_SCREEN, Type.APPS_HIDE, Type.APPS_SHOWN, Type.APPS_CLIP_DATA,
         -> AppsCodec.decode(type, payload)
+        Type.APPS_DROP, Type.APPS_DROP_GET, Type.APPS_DROP_DATA, Type.APPS_DROP_DONE, Type.APPS_DROP_CANCEL,
+        -> DropCodec.decode(type, payload)
     }
 
     private const val HEADER_SIZE = 5
@@ -276,6 +283,7 @@ object AgentProtocol {
         }
         is AgentFrame.PointerTo -> ByteArray(4).also { writeU16(it, 0, x); writeU16(it, 2, y) }
         is AppsFrame -> AppsCodec.payload(this)
+        is DropFrame -> DropCodec.payload(this)
     }
 
     // --- big-endian fixed-width helpers -------------------------------------

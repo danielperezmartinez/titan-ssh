@@ -36,7 +36,7 @@ func serveNested(display, runtimeDir, bus string) (io.WriteCloser, io.Reader, er
 		err := apps.Serve(struct {
 			io.Reader
 			io.Writer
-		}{inR, outW}, b, apps.Options{})
+		}{inR, outW}, b, apps.Options{DropDir: dropDir})
 		b.Close()
 		outW.CloseWithError(err)
 	}()
@@ -60,7 +60,7 @@ func listenNested(addr, display, runtimeDir, bus string) error {
 			return err
 		}
 		logf("client %s", c.RemoteAddr())
-		err = apps.Serve(c, b, apps.Options{})
+		err = apps.Serve(c, b, apps.Options{DropDir: dropDir})
 		logf("client gone: %v", err)
 		b.Close()
 		c.Close()
