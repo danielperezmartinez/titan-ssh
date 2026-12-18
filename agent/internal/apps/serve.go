@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
 	"hash/fnv"
 	"image"
 	"io"
@@ -141,6 +142,7 @@ func Serve(conn io.ReadWriter, b Backend, opt Options) error {
 		strays: map[string]time.Time{},
 		hello:  make(chan struct{}), done: make(chan struct{}), writeErr: make(chan error, 1),
 	}
+	s.clip = s.newClip()
 	s.input = inject.NewHandler(b.Input(), &s.inputMu)
 	defer s.input.Release()
 	go s.read(conn)
@@ -193,7 +195,7 @@ type server struct {
 	// The protocol version the client speaks.
 	version uint8
 	// The client's clipboard, while it shares it (clipboard.go).
-	clip clipboard
+	clip *clip.Link
 	// Windows for a screen of their own, in order (phone.go).
 	screens chan screenOrder
 	// What the client hides from the host's monitors (hide.go).
@@ -833,14 +835,8 @@ func (s *server) handle(f protocol.Frame) {
 		}
 	case protocol.TypeAppsHide:
 		s.onHide(f)
-	case protocol.TypeAppsClipOffer:
-		s.offerClip(f)
-	case protocol.TypeAppsClipText:
-		s.clip.answer(string(f.Bytes))
-	case protocol.TypeAppsClipGet:
-		s.sendImage(f)
-	case protocol.TypeAppsClipData:
-		s.imagePiece(f)
+	case protocol.TypeAppsClipOffer, protocol.TypeAppsClipText, protocol.TypeAppsClipGet, protocol.TypeAppsClipData:
+		s.clip.Handle(f)
 	default:
 		s.handleInput(f)
 	}
@@ -882,8 +878,12 @@ func (s *server) onHello(f protocol.Frame) {
 	s.mu.Unlock()
 	if f.Version >= 4 {
 		ready := protocol.Frame{Type: protocol.TypeAppsReady, Version: protocol.AppsVersion}
-		if s.shareClip(f.Flags&protocol.AppsClipboard != 0, f.Version >= 6) {
+		manual := f.Flags&protocol.AppsClipManual != 0
+		if s.clip.Set(f.Flags&protocol.AppsClipboard != 0, f.Version >= 6, manual) {
 			ready.Flags |= protocol.AppsReadyClipboard
+			if manual {
+				ready.Flags |= protocol.AppsReadyClipManual
+			}
 		}
 		if err := s.out.emit(ready); err != nil {
 			s.fail(err)
