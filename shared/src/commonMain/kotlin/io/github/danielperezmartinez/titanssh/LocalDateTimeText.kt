@@ -6,3 +6,6 @@ package io.github.danielperezmartinez.titanssh
  * year as [nowMs].
  */
 expect fun formatLocalDateTime(epochMs: Long, nowMs: Long): String
+
+/** [epochMs] in the device's time zone with the `java.time` [pattern] (`yyyyMMdd-HHmmss`), for file names. */
+expect fun formatLocalStamp(epochMs: Long, pattern: String): String

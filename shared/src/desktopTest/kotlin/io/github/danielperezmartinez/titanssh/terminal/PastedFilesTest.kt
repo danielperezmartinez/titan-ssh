@@ -44,10 +44,16 @@ class PastedFilesTest {
     @Test
     fun names_carry_the_time_a_random_tag_and_the_original_name() {
         val at = Instant.parse("2026-12-18T10:30:15.123Z")
-        val name = PasteTarget.fileName(at, null, Random(1))
-        assertTrue(Regex("^20261218-103015-[a-z0-9]{4}-image\\.png$").matches(name), name)
-        assertTrue(PasteTarget.fileName(at, "mi informe: v2.pdf", Random(1)).endsWith("-mi_informe__v2.pdf"))
-        assertEquals("imagen-2026-12-18-103015.png", pastedImageName(at))
+        val zone = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Madrid"))
+        try {
+            val name = PasteTarget.fileName(at, null, Random(1))
+            assertTrue(Regex("^20261218-113015-[a-z0-9]{4}-image\\.png$").matches(name), name)
+            assertTrue(PasteTarget.fileName(at, "mi informe: v2.pdf", Random(1)).endsWith("-mi_informe__v2.pdf"))
+            assertEquals("imagen-2026-12-18-113015.png", pastedImageName(at))
+        } finally {
+            java.util.TimeZone.setDefault(zone)
+        }
     }
 
     @Test
@@ -87,7 +93,7 @@ class PastedFilesTest {
         val png = Random.nextBytes(200_000)
         val path = assertNotNull(paste.image(png))
 
-        assertTrue(path.startsWith("/home/demo/.cache/titan-ssh/paste/20261218-"), path)
+        assertTrue(Regex("^/home/demo/\\.cache/titan-ssh/paste/\\d{8}-\\d{6}-[a-z0-9]{4}-image\\.png$").matches(path), path)
         assertContentEquals(png, sftp.files[path])
         assertEquals("\u001B[200~$path\u001B[201~", written.toString())
         assertEquals(0x1C0, sftp.modes["/home/demo/.cache/titan-ssh/paste"])

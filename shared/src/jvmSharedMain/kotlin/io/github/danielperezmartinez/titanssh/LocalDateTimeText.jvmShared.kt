@@ -13,3 +13,6 @@ actual fun formatLocalDateTime(epochMs: Long, nowMs: Long): String {
     val now = Instant.ofEpochMilli(nowMs).atZone(zone)
     return at.format(if (at.year == now.year) SAME_YEAR else OTHER_YEAR)
 }
+
+actual fun formatLocalStamp(epochMs: Long, pattern: String): String =
+    Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern))
