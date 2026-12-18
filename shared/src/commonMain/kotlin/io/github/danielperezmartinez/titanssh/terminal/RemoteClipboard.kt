@@ -79,6 +79,22 @@ internal fun pieceSize(last: Int, tookMillis: Long): Int = when {
  */
 data class HostClip(val kind: Int, val size: Long, val here: Boolean = false)
 
+/**
+ * What this device's clipboard holds, to show in the clipboard panel: the start of its [text] of
+ * [textLength] characters, or its image as a [png] (or [tooBig] to go). [stamp] changes with each copy.
+ */
+class LocalClip(
+    val stamp: String,
+    val kinds: Int,
+    val text: String? = null,
+    val textLength: Int = 0,
+    val png: ByteArray? = null,
+    val tooBig: Boolean = false,
+) {
+    // Never the content: it may be a password.
+    override fun toString() = "LocalClip(kinds=$kinds)"
+}
+
 /** Content on its way between the clipboards: to the host ([toHost]) or from it, [done] of [total] bytes. */
 data class ClipTransfer(val toHost: Boolean, val done: Long, val total: Long)
 
@@ -168,6 +184,33 @@ class RemoteClipboard(
 
     /** Whether the agent shares the clipboard on this connection, in this [mode]. */
     val active: StateFlow<Boolean> = sharedState.asStateFlow()
+
+    private val panelState = MutableStateFlow(false)
+
+    /** Whether the clipboard panel is open, wherever the session's view shows it. */
+    val panelOpen: StateFlow<Boolean> = panelState.asStateFlow()
+
+    /** Opens the clipboard panel, or closes it with [open] false. */
+    fun showPanel(open: Boolean = !panelState.value) {
+        panelState.value = open
+    }
+
+    /** What this device's clipboard holds now, without reading it: its stamp changes with each copy. */
+    suspend fun localStamp(): String? = withContext(io) { runCatching { local.state() }.getOrNull()?.stamp }
+
+    /** What this device's clipboard holds now, read to show it; null with nothing. Never sent anywhere. */
+    suspend fun localPreview(): LocalClip? = withContext(io) {
+        val now = runCatching { local.state() }.getOrNull() ?: return@withContext null
+        if (now.kinds and AppsCodec.CLIP_IMAGE != 0) {
+            when (val image = runCatching { local.readImage() }.getOrDefault(ClipImage.None)) {
+                is ClipImage.Png -> return@withContext LocalClip(now.stamp, now.kinds, png = image.bytes)
+                ClipImage.TooBig -> return@withContext LocalClip(now.stamp, now.kinds, tooBig = true)
+                ClipImage.None -> Unit
+            }
+        }
+        val text = runCatching { local.read() }.getOrNull() ?: return@withContext LocalClip(now.stamp, now.kinds)
+        LocalClip(now.stamp, now.kinds, text = text.take(PREVIEW_CHARS), textLength = text.length)
+    }
 
     /** The window [key] of this device took the focus, or lost it. */
     fun focus(key: Long, on: Boolean) {
@@ -278,6 +321,10 @@ class RemoteClipboard(
         if (kinds == 0) return false
         offered = now.stamp
         send(AppsFrame.ClipOffer(if (images) kinds else 0))
+        // The host's clipboard is this one's from now on: what was copied there is gone.
+        hostOffer = null
+        hostText = null
+        hostState.value = null
         return true
     }
 
@@ -452,5 +499,8 @@ class RemoteClipboard(
     private companion object {
         /** How long after leaving the windows a copy made in them still comes: it crosses the network. */
         const val JUST_LEFT_MILLIS = 3_000L
+
+        /** How much of a text the panel shows. */
+        const val PREVIEW_CHARS = 400
     }
 }

@@ -64,7 +64,7 @@ func main() {
 	every := flag.Duration("every", 2*time.Second, "time between saved frames when there is no script")
 	out := flag.String("out", ".", "directory for the PNG files")
 	pointer := flag.String("pointer", "hidden", "pointer in the frames: hidden, embedded or metadata")
-	script := flag.String("script", "", "steps separated by ';': activate, wait:<duration>, type:<text>, key:<Return|Escape|Tab>, click:<x>,<y>[,right], snap, pixels:<x,y x,y ...>")
+	script := flag.String("script", "", "steps separated by ';': activate, wait:<duration>, type:<text>, key:<Return|Escape|Tab>, chord:<ctrl+alt+shift+c> (modifiers held around one key), click:<x>,<y>[,right], snap, pixels:<x,y x,y ...>")
 	flag.Parse()
 
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
@@ -249,7 +249,7 @@ func main() {
 	for _, step := range strings.Split(*script, ";") {
 		verb, arg, _ := strings.Cut(strings.TrimSpace(step), ":")
 		logf("step %s %q", verb, arg)
-		if verb == "type" || verb == "key" {
+		if verb == "type" || verb == "key" || verb == "chord" {
 			// Never type into another window: the target must have the focus.
 			check(conn.Roundtrip())
 			mu.Lock()
@@ -277,6 +277,22 @@ func main() {
 				fail("unknown key " + arg)
 			}
 			fi.keysym(ks)
+		case "chord":
+			names := strings.Split(arg, "+")
+			var held []uint32
+			for _, n := range names[:len(names)-1] {
+				ks, ok := modifierKeys[n]
+				if !ok {
+					fail("unknown modifier " + n)
+				}
+				held = append(held, ks)
+			}
+			last := names[len(names)-1]
+			ks, ok := namedKeys[last]
+			if !ok {
+				ks = runeKeysym([]rune(last)[0])
+			}
+			fi.chord(held, ks)
 		case "click":
 			parts := strings.Split(arg, ",")
 			if len(parts) < 2 {
@@ -380,6 +396,20 @@ func (f *fakeInput) keysym(ks uint32) {
 	time.Sleep(15 * time.Millisecond)
 }
 
+// chord presses mods, then ks, and lets them go in the other order.
+func (f *fakeInput) chord(mods []uint32, ks uint32) {
+	for _, m := range mods {
+		check(f.conn.Request(f.obj, 12, m, uint32(1)))
+	}
+	check(f.conn.Request(f.obj, 12, ks, uint32(1)))
+	check(f.conn.Request(f.obj, 12, ks, uint32(0)))
+	for i := len(mods) - 1; i >= 0; i-- {
+		check(f.conn.Request(f.obj, 12, mods[i], uint32(0)))
+	}
+	check(f.conn.Roundtrip())
+	time.Sleep(15 * time.Millisecond)
+}
+
 func (f *fakeInput) click(x, y float64, button uint32) {
 	check(f.conn.Request(f.obj, 9, wayland.Fixed(x), wayland.Fixed(y))) // pointer_motion_absolute
 	check(f.conn.Roundtrip())
@@ -406,6 +436,8 @@ func (f *fakeInput) drag(x0, y0, x1, y1 float64) {
 	check(f.conn.Request(f.obj, 2, uint32(0x110), uint32(0)))
 	check(f.conn.Roundtrip())
 }
+
+var modifierKeys = map[string]uint32{"ctrl": 0xffe3, "alt": 0xffe9, "shift": 0xffe1}
 
 var namedKeys = map[string]uint32{"Return": 0xff0d, "Escape": 0xff1b, "Tab": 0xff09, "BackSpace": 0xff08}
 
