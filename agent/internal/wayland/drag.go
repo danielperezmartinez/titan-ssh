@@ -1,0 +1,359 @@
+//go:build linux
+
+package wayland
+
+import (
+	"errors"
+	"image"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// ErrNoDrag reports a compositor without what Drop needs: a layer shell to
+// put a surface of its own under the pointer, and a data device.
+var ErrNoDrag = errors.New("wayland: the compositor cannot take a drag from a client without windows")
+
+// DragPointer is the host's pointer as the caller injects it: absolute
+// position in the compositor's logical coordinates and evdev buttons.
+type DragPointer interface {
+	PointerMotionAbsolute(stream uint32, x, y float64) error
+	PointerButton(code int32, pressed bool) error
+}
+
+// DropResult is how a Drop ended.
+type DropResult int
+
+const (
+	// DropDone: the app under the point took the drop and finished it.
+	DropDone DropResult = iota
+	// DropRefused: nothing under the point takes any of the types.
+	DropRefused
+)
+
+// btnLeft is evdev's BTN_LEFT.
+const btnLeft = 0x110
+
+// dragSize is the side of the surface the drag starts from, in logical pixels.
+const dragSize = 8
+
+// dropTimeout bounds every wait for the compositor, and the app's reading of
+// what was dropped.
+const dropTimeout = 5 * time.Second
+
+// Drop drags content of these MIME types from nowhere onto point p of the
+// desktop and lets it go there, as a user dragging it from another app would
+// (ADR-0039): a tiny transparent surface of its own on the overlay layer
+// under p takes a press of ptr, which starts a drag on the seat; the surface
+// then stops taking the pointer, so that the app beneath gets the drag and,
+// with the release, the drop. send writes the content of one type to w, on a
+// goroutine of its own; it owns w. outs locates p on a monitor.
+//
+// It moves the host's one pointer and presses its left button: the caller
+// keeps p inside what it serves.
+func Drop(c *Conn, outs *Outputs, ptr DragPointer, p image.Point, mimes []string, send func(mime string, w *os.File)) (DropResult, error) {
+	need := func(iface string) (Global, error) {
+		g, ok := c.Find(iface)
+		if !ok {
+			return g, ErrNoDrag
+		}
+		return g, nil
+	}
+	compG, err := need("wl_compositor")
+	if err != nil {
+		return 0, err
+	}
+	shmG, err := need("wl_shm")
+	if err != nil {
+		return 0, err
+	}
+	layerG, err := need("zwlr_layer_shell_v1")
+	if err != nil {
+		return 0, err
+	}
+	seatG, err := need("wl_seat")
+	if err != nil {
+		return 0, err
+	}
+	ddmG, err := need("wl_data_device_manager")
+	if err != nil {
+		return 0, err
+	}
+	out, ok := outputAt(outs, p)
+	if !ok {
+		return 0, errors.New("wayland: the drop point is on no monitor")
+	}
+
+	d := &drag{c: c, events: make(chan dragEvent, 16)}
+	defer d.close()
+	if d.comp, _, err = c.Bind(compG, 4, nil); err != nil {
+		return 0, err
+	}
+	if d.shm, _, err = c.Bind(shmG, 1, nil); err != nil {
+		return 0, err
+	}
+	if d.layer, _, err = c.Bind(layerG, 1, nil); err != nil {
+		return 0, err
+	}
+	if d.seat, _, err = c.Bind(seatG, 5, nil); err != nil {
+		return 0, err
+	}
+	if d.ddm, _, err = c.Bind(ddmG, 3, nil); err != nil {
+		return 0, err
+	}
+	if d.pointer, err = c.Create(d.pointerEvent, d.seat, 0, New{}); err != nil { // get_pointer
+		return 0, err
+	}
+	if d.device, err = c.Create(d.deviceEvent, d.ddm, 1, New{}, Object(d.seat)); err != nil { // get_data_device
+		return 0, err
+	}
+
+	// The surface, centred on p, on the monitor's overlay layer.
+	if d.surface, err = c.Create(nil, d.comp, 0, New{}); err != nil { // create_surface
+		return 0, err
+	}
+	left, top := p.X-out.Logical.Min.X-dragSize/2, p.Y-out.Logical.Min.Y-dragSize/2
+	if d.ls, err = c.Create(d.layerEvent, d.layer, 0, New{}, Object(d.surface), Object(out.ID), uint32(3), "titan-ssh-drop"); err != nil { // get_layer_surface, overlay
+		return 0, err
+	}
+	_ = c.Request(d.ls, 0, uint32(dragSize), uint32(dragSize))                  // set_size
+	_ = c.Request(d.ls, 1, uint32(1|4))                                          // set_anchor: top, left
+	_ = c.Request(d.ls, 2, int32(-1))                                            // set_exclusive_zone: ignore panels
+	_ = c.Request(d.ls, 3, int32(top), int32(0), int32(0), int32(left))          // set_margin
+	_ = c.Request(d.ls, 4, uint32(0))                                            // set_keyboard_interactivity: none
+	if err := c.Request(d.surface, 6); err != nil {                              // commit
+		return 0, err
+	}
+	serial, err := d.wait(evConfigure)
+	if err != nil {
+		return 0, err
+	}
+	_ = c.Request(d.ls, 6, serial) // ack_configure
+	if d.buf, err = NewShmBuffer(c, d.shm, dragSize, dragSize, 4*dragSize, FormatARGB8888); err != nil {
+		return 0, err
+	}
+	// Fully transparent: the surface takes the pointer, nobody sees it.
+	clear(d.buf.Data)
+	_ = c.Request(d.surface, 1, Object(d.buf.ID), int32(0), int32(0)) // attach
+	_ = c.Request(d.surface, 2, int32(0), int32(0), int32(dragSize), int32(dragSize))
+	if err := c.Request(d.surface, 6); err != nil { // commit
+		return 0, err
+	}
+	if err := c.Roundtrip(); err != nil {
+		return 0, err
+	}
+
+	// The pointer onto it, and a press: its serial starts the drag.
+	fx, fy := float64(p.X), float64(p.Y)
+	if err := ptr.PointerMotionAbsolute(0, fx, fy); err != nil {
+		return 0, err
+	}
+	if _, err := d.wait(evEnter); err != nil {
+		return 0, err
+	}
+	if err := ptr.PointerButton(btnLeft, true); err != nil {
+		return 0, err
+	}
+	d.pressed = true
+	if serial, err = d.wait(evPress); err != nil {
+		return 0, err
+	}
+
+	if d.source, err = c.Create(func(op uint16, m *Message) { d.sourceEvent(op, m, send) }, d.ddm, 0, New{}); err != nil { // create_data_source
+		return 0, err
+	}
+	for _, t := range mimes {
+		_ = c.Request(d.source, 0, t) // offer
+	}
+	_ = c.Request(d.source, 2, uint32(1|2))                                                        // set_actions: copy, move
+	if err := c.Request(d.device, 0, Object(d.source), Object(d.surface), Object(0), serial); err != nil { // start_drag
+		return 0, err
+	}
+	// The surface gives the pointer up, so the drag goes to what is beneath.
+	region, err := c.Create(nil, d.comp, 1, New{}) // create_region, empty
+	if err != nil {
+		return 0, err
+	}
+	_ = c.Request(d.surface, 5, Object(region)) // set_input_region
+	_ = c.Request(region, 0)                    // destroy
+	c.Forget(region)
+	_ = c.Request(d.surface, 6) // commit
+	if err := c.Roundtrip(); err != nil {
+		return 0, err
+	}
+	// A move makes the compositor look again under the pointer.
+	_ = ptr.PointerMotionAbsolute(0, fx+1, fy)
+	time.Sleep(30 * time.Millisecond)
+	_ = ptr.PointerMotionAbsolute(0, fx, fy)
+	time.Sleep(60 * time.Millisecond)
+	_ = c.Roundtrip()
+	d.pressed = false
+	if err := ptr.PointerButton(btnLeft, false); err != nil {
+		return 0, err
+	}
+	for {
+		ev, err := d.next()
+		if err != nil {
+			return 0, err
+		}
+		switch ev.kind {
+		case evFinished:
+			return DropDone, nil
+		case evCancelled:
+			return DropRefused, nil
+		}
+	}
+}
+
+// outputAt is the monitor that has p.
+func outputAt(outs *Outputs, p image.Point) (Output, bool) {
+	list, _ := outs.List()
+	i := slices.IndexFunc(list, func(o Output) bool { return p.In(o.Logical) })
+	if i < 0 {
+		return Output{}, false
+	}
+	return list[i], true
+}
+
+type dragEventKind int
+
+const (
+	evConfigure dragEventKind = iota
+	evClosed
+	evEnter
+	evPress
+	evFinished
+	evCancelled
+)
+
+type dragEvent struct {
+	kind   dragEventKind
+	serial uint32
+}
+
+type drag struct {
+	c                                      *Conn
+	comp, shm, layer, seat, ddm            uint32
+	pointer, device, surface, ls, source   uint32
+	buf                                    *ShmBuffer
+	events                                 chan dragEvent
+	pressed                                bool
+	once                                   sync.Once
+}
+
+func (d *drag) post(e dragEvent) {
+	select {
+	case d.events <- e:
+	default:
+	}
+}
+
+func (d *drag) next() (dragEvent, error) {
+	select {
+	case e := <-d.events:
+		return e, nil
+	case <-d.c.Done():
+		return dragEvent{}, d.c.Err()
+	case <-time.After(dropTimeout):
+		return dragEvent{}, errors.New("wayland: the compositor did not answer the drag")
+	}
+}
+
+// wait returns the serial of the next event of kind, skipping others.
+func (d *drag) wait(kind dragEventKind) (uint32, error) {
+	for {
+		e, err := d.next()
+		if err != nil {
+			return 0, err
+		}
+		if e.kind == kind {
+			return e.serial, nil
+		}
+		if e.kind == evClosed || e.kind == evCancelled {
+			return 0, errors.New("wayland: the compositor took the drag surface away")
+		}
+	}
+}
+
+func (d *drag) layerEvent(op uint16, m *Message) {
+	switch op {
+	case 0: // configure
+		d.post(dragEvent{kind: evConfigure, serial: m.Uint()})
+	case 1: // closed
+		d.post(dragEvent{kind: evClosed})
+	}
+}
+
+func (d *drag) pointerEvent(op uint16, m *Message) {
+	switch op {
+	case 0: // enter
+		serial, surface := m.Uint(), m.Uint()
+		if surface == d.surface {
+			d.post(dragEvent{kind: evEnter, serial: serial})
+		}
+	case 3: // button
+		serial, _, button, state := m.Uint(), m.Uint(), m.Uint(), m.Uint()
+		if button == btnLeft && state == 1 {
+			d.post(dragEvent{kind: evPress, serial: serial})
+		}
+	}
+}
+
+func (d *drag) deviceEvent(op uint16, m *Message) {
+	switch op {
+	case 0: // data_offer: the drag's own, or the selection's; not used
+		id := m.Uint()
+		d.c.Serve(id, func(uint16, *Message) {})
+		go func() {
+			_ = d.c.Request(id, 2) // destroy
+			d.c.Forget(id)
+		}()
+	}
+}
+
+func (d *drag) sourceEvent(op uint16, m *Message, send func(string, *os.File)) {
+	switch op {
+	case 1: // send
+		mime, fd := m.String(), m.Fd()
+		if fd < 0 {
+			return
+		}
+		_ = unix.SetNonblock(fd, true)
+		w := os.NewFile(uintptr(fd), "drop")
+		go func() {
+			_ = w.SetWriteDeadline(time.Now().Add(dropTimeout))
+			send(mime, w)
+		}()
+	case 2: // cancelled
+		d.post(dragEvent{kind: evCancelled})
+	case 4: // dnd_finished
+		d.post(dragEvent{kind: evFinished})
+	}
+}
+
+// close takes every object away, and lets the button go if a failure left it
+// pressed.
+func (d *drag) close() {
+	destroy := func(id uint32, op uint16) {
+		if id != 0 {
+			_ = d.c.Request(id, op)
+			d.c.Forget(id)
+		}
+	}
+	destroy(d.source, 1)
+	destroy(d.ls, 7)
+	destroy(d.surface, 0)
+	if d.buf != nil {
+		d.buf.Destroy()
+	}
+	destroy(d.device, 2) // release
+	destroy(d.pointer, 1) // release
+	destroy(d.seat, 3)    // release
+	destroy(d.layer, 1)   // destroy (v3) is harmless on older: KWin has v4+
+	destroy(d.ddm, 0xffff)
+	destroy(d.shm, 0xffff)
+	destroy(d.comp, 0xffff)
+}

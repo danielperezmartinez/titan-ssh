@@ -87,6 +87,13 @@ const (
 	TypeAppsHide       Type = 44 // client -> agent
 	TypeAppsShown      Type = 45 // agent -> client
 	TypeAppsClipData   Type = 46 // both
+
+	// Drag and drop (drop.go); 47..59 are the remote desktop's.
+	TypeAppsDrop       Type = 60 // client -> agent
+	TypeAppsDropGet    Type = 61 // agent -> client
+	TypeAppsDropData   Type = 62 // client -> agent
+	TypeAppsDropDone   Type = 63 // agent -> client
+	TypeAppsDropCancel Type = 64 // client -> agent
 )
 
 // ErrUnknownType and ErrFrameTooLarge are protocol violations from a peer.
@@ -169,6 +176,13 @@ type Frame struct {
 	Total, From uint32
 	// AppsShape: the popups outside the client area, in frame pixels.
 	Rects []Rect
+
+	// Drop frames (drop.go): Seq names the drop; Item is one of its Items,
+	// At where in it a piece starts. AppsDropDone: Action is the result,
+	// Reason its detail.
+	Items []DropItem
+	Item  uint16
+	At    uint64
 }
 
 // Encode serializes f (header + payload) into a new byte slice.
@@ -251,6 +265,9 @@ func encodePayload(f Frame) []byte {
 		}
 		return nil
 	default:
+		if isDrop(f.Type) {
+			return encodeDrop(f)
+		}
 		if isApps(f.Type) {
 			return encodeApps(f)
 		}
@@ -339,6 +356,9 @@ func decodePayload(t Type, payload []byte) (Frame, error) {
 		}
 		if isApps(t) {
 			return decodeApps(f, payload)
+		}
+		if isDrop(t) {
+			return decodeDrop(f, payload)
 		}
 		return f, fmt.Errorf("%w: %d", ErrUnknownType, t)
 	}

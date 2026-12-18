@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/drop"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
@@ -88,6 +89,9 @@ type Options struct {
 	MaxInFlight  int           // frames per window waiting for their acknowledgement
 	SyncInterval time.Duration // how often the window list is checked without a change signal
 	HelloTimeout time.Duration
+	// DropDir is where what the client drops is kept on the host (ADR-0039);
+	// empty: the client cannot drop.
+	DropDir string
 }
 
 func (o Options) withDefaults() Options {
@@ -145,6 +149,13 @@ func Serve(conn io.ReadWriter, b Backend, opt Options) error {
 	s.clip = s.newClip()
 	s.input = inject.NewHandler(b.Input(), &s.inputMu)
 	defer s.input.Release()
+	defer func() {
+		s.mu.Lock()
+		if s.drop != nil {
+			s.drop.Close()
+		}
+		s.mu.Unlock()
+	}()
 	go s.read(conn)
 
 	select {
@@ -196,6 +207,8 @@ type server struct {
 	version uint8
 	// The client's clipboard, while it shares it (clipboard.go).
 	clip *clip.Link
+	// What the client drops (drop.go), under mu; nil until it asks.
+	drop *drop.Receiver
 	// Windows for a screen of their own, in order (phone.go).
 	screens chan screenOrder
 	// What the client hides from the host's monitors (hide.go).
@@ -799,6 +812,9 @@ func (s *server) read(conn io.Reader) {
 }
 
 func (s *server) handle(f protocol.Frame) {
+	if s.handleDrop(f) {
+		return
+	}
 	switch f.Type {
 	case protocol.TypeAppsHello:
 		s.onHello(f)
@@ -884,6 +900,9 @@ func (s *server) onHello(f protocol.Frame) {
 			if manual {
 				ready.Flags |= protocol.AppsReadyClipManual
 			}
+		}
+		if s.shareDrop(f.Version >= 7 && f.Flags&protocol.AppsDrop != 0) {
+			ready.Flags |= protocol.AppsReadyDrop
 		}
 		if err := s.out.emit(ready); err != nil {
 			s.fail(err)

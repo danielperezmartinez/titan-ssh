@@ -150,3 +150,15 @@ func removeOwnStateFile(dir, name string, pid int) {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
 }
+
+// dropDir is where what the client drops is kept until it is let go and the
+// app that takes it has read it (ADR-0039): ~/.cache/titan-ssh[-canary]/drops
+// on Linux, %LOCALAPPDATA%\titan-ssh[-canary]\drops on Windows. Empty when
+// there is no cache folder: the client then cannot drop.
+func dropDir() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, appName(), "drops")
+}
