@@ -323,7 +323,19 @@ func TestServeFlowControlCursorAndInput(t *testing.T) {
 			sawPos = sawPos || (f.X == 5 && f.Y == 6)
 		}
 	}
-	if size.Width != w || size.Height != h || !sawShape || !sawPos {
+	// It may also come right after the first frame.
+	for !sawShape || !sawPos {
+		switch f := r.next(); f.Type {
+		case protocol.TypeCursorShape:
+			sawShape = true
+		case protocol.TypeCursorPos:
+			sawPos = sawPos || (f.X == 5 && f.Y == 6)
+		case protocol.TypeAppsReady:
+		default:
+			t.Fatalf("waiting for the cursor: %+v", f)
+		}
+	}
+	if size.Width != w || size.Height != h {
 		t.Fatalf("size %+v, cursor shape %v pos %v", size, sawShape, sawPos)
 	}
 	if end.Seq != 1 || c.px[w*h-1] != px[w*h-1] || c.px[20*w+20] != px[20*w+20] {

@@ -1,7 +1,7 @@
 ---
 Nombre: 'Portapapeles compartido en el escritorio remoto'
-Estado: 'Pendiente'
-Estado desde: 2026-12-17
+Estado: 'En curso'
+Estado desde: 2026-12-18
 Resumen: 'Llevar el portapapeles de texto e imágenes, con su panel, al escritorio remoto, en manual de serie.'
 Decisiones: '[[ADR-0038 Portapapeles con imágenes y modo por sesión]]'
 Bloqueada: 
@@ -10,7 +10,7 @@ Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-17T17:35:00+01:00
-Última modificación: 2026-12-17T17:35:00+01:00
+Última modificación: 2026-12-18T10:00:00+01:00
 ---
 
 # Portapapeles compartido en el escritorio remoto
