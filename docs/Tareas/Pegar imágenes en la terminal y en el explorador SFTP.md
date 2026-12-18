@@ -1,16 +1,15 @@
 ---
 Nombre: 'Pegar imágenes en la terminal y en el explorador SFTP'
-Estado: 'Pendiente'
-Estado desde: 2026-12-17
+Estado: 'En curso'
+Estado desde: 2026-12-18
 Resumen: 'Pegar una imagen en la terminal SSH subiéndola por SFTP y escribiendo su ruta, y copiar y pegar imágenes en el explorador SFTP.'
 Decisiones: '[[ADR-0038 Portapapeles con imágenes y modo por sesión]]'
-Bloqueada: 
-  - "[[Imágenes en el portapapeles de las aplicaciones remotas]]"
+Bloqueada: []
 Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-17T17:35:00+01:00
-Última modificación: 2026-12-17T17:35:00+01:00
+Última modificación: 2026-12-18T10:00:00+01:00
 ---
 
 # Pegar imágenes en la terminal y en el explorador SFTP

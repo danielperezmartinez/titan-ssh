@@ -23,7 +23,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.time.TimeSource
+import io.github.danielperezmartinez.titanssh.terminal.BytesUploadSource
+import io.github.danielperezmartinez.titanssh.terminal.ClipImage
+import io.github.danielperezmartinez.titanssh.terminal.LocalClipboard
+import io.github.danielperezmartinez.titanssh.terminal.createLocalClipboard
+import io.github.danielperezmartinez.titanssh.terminal.imageAsPng
 
 /** What the browser shows of the current folder. */
 data class SftpListing(
@@ -808,6 +815,47 @@ class SftpBrowser(
 
     private fun samePath(a: String, b: String) = a.trimEnd('/') == b.trimEnd('/')
 
+    // ---- Clipboard images (ADR-0038) ----
+
+    /** Uploads the image [png], pasted from this device's clipboard, to the folder on show as a new file. */
+    fun pasteImage(png: ByteArray, at: Instant = Clock.System.now()) {
+        upload(listOf(BytesUploadSource(pastedImageName(at), png)))
+    }
+
+    /**
+     * Copies the image in the file [entry] to this device's clipboard, as a
+     * PNG, for pasting in any app. Nothing is logged of it.
+     */
+    fun copyImage(entry: SftpEntry, clipboard: () -> LocalClipboard = ::createLocalClipboard) {
+        if (closed) return
+        _message.value = null
+        if ((entry.size ?: 0) > MAX_IMAGE_FILE) {
+            showError("${entry.name} es demasiado grande para copiarla como imagen (máximo 64 MB).")
+            return
+        }
+        scope.launch {
+            _busy.value = "Copiando ${entry.name}…"
+            try {
+                val bytes = onChannel { sftp -> sftp.read(entry.path) }
+                val copied = withContext(io) {
+                    when (val image = imageAsPng(bytes)) {
+                        is ClipImage.Png -> if (clipboard().writeImage(image.bytes, CLIPBOARD_ORIGIN)) null else "no se ha podido poner en el portapapeles"
+                        ClipImage.TooBig -> "es demasiado grande (máximo 50 millones de píxeles y 32 MB en PNG)"
+                        ClipImage.None -> "no se reconoce como imagen"
+                    }
+                }
+                _message.value = if (copied == null) SftpMessage("Imagen copiada: ${entry.name}", error = false)
+                else SftpMessage("No se pudo copiar ${entry.name}: $copied", error = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _message.value = SftpMessage("No se pudo copiar ${entry.name}: ${errorText(e)}", error = true)
+            } finally {
+                _busy.value = null
+            }
+        }
+    }
+
     /** Dismisses [message]. */
     fun clearMessage() {
         _message.value = null
@@ -979,5 +1027,21 @@ class SftpBrowser(
 
         /** How long a cancelled upload waits to delete its partial file. */
         const val CLEANUP_TIMEOUT_MILLIS = 5_000L
+
+        /** The largest image file [copyImage] reads: a photo in JPEG, say, that fits once in PNG. */
+        const val MAX_IMAGE_FILE = 64L * 1024 * 1024
+
+        /** Whose copy [copyImage] makes, for the clipboards that ask ([LocalClipboard.writeImage]). */
+        const val CLIPBOARD_ORIGIN = "sftp"
     }
+}
+
+/** Whether [name] is of an image file "Copiar imagen" offers to copy. */
+fun isImageFileName(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "bmp", "webp")
+
+/** The name of an image pasted in the folder on show at [at]: `imagen-2026-12-18-103015.png`. */
+fun pastedImageName(at: Instant): String {
+    val t = at.toString()
+    return "imagen-${t.substring(0, 10)}-${t.substring(11, 19).replace(":", "")}.png"
 }
