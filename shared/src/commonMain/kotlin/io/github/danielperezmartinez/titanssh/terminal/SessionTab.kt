@@ -1,5 +1,6 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
+import io.github.danielperezmartinez.titanssh.config.ClipboardMode
 import io.github.danielperezmartinez.titanssh.config.HostAuth
 import io.github.danielperezmartinez.titanssh.config.HostKeyPolicy
 import io.github.danielperezmartinez.titanssh.config.PublishedApp
@@ -338,10 +339,11 @@ class SessionTab(
     val remoteApps: RemoteApps? =
         if (resolved.session.type == SessionType.APPS) RemoteApps(sharedClipboard(), ::createScreenSurface) else null
 
-    /** The clipboard shared with a remote apps session's host (ADR-0036), if it shares it. */
-    private fun sharedClipboard(): RemoteClipboard? =
-        if (!resolved.session.apps.clipboard) null
-        else RemoteClipboard(id, send = ::sendInput, notify = { remoteApps?.notify(it) })
+    /** The clipboard shared with a remote apps session's host (ADR-0036, ADR-0038), if it shares it. */
+    private fun sharedClipboard(): RemoteClipboard? = when (val mode = resolved.session.apps.clipboardMode) {
+        ClipboardMode.OFF -> null
+        else -> RemoteClipboard(id, send = ::sendInput, notify = { remoteApps?.notify(it) }, mode = mode)
+    }
 
     /** Whether this tab is a terminal: not a mouse pad nor a file browser. */
     val isTerminal: Boolean get() = resolved.session.type == SessionType.TERMINAL
@@ -1114,7 +1116,7 @@ class SessionTab(
         while (inputQueue.tryReceive().isSuccess) {
             continue
         }
-        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps.value.map { it.id }, resolved.session.apps.hover, resolved.session.apps.clipboard) {
+        val transport = AppsTransport(opened, launch, apps, appsQuality(), publishedApps.value.map { it.id }, resolved.session.apps.hover, resolved.session.apps.clipboardMode) {
             if (_status.value.phase != TabPhase.CONNECTED) markConnected()
             _mousepad.value = MousepadStatus(ready = true)
         }
@@ -1149,7 +1151,13 @@ class SessionTab(
         val before = _publishedApps.value.map { it.id }
         _publishedApps.value = apps
         if (ids == before) return
-        sendInput(AppsFrame.Hello(AppsCodec.VERSION, appsQuality(), ids, resolved.session.apps.hover, resolved.session.apps.clipboard))
+        val clipboard = resolved.session.apps.clipboardMode
+        sendInput(
+            AppsFrame.Hello(
+                AppsCodec.VERSION, appsQuality(), ids, resolved.session.apps.hover,
+                clipboard != ClipboardMode.OFF, clipboard == ClipboardMode.MANUAL,
+            ),
+        )
     }
 
     private fun appsQuality(): Int = when (resolved.session.apps.quality) {

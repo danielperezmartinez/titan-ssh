@@ -37,8 +37,18 @@ object AppsCodec {
     /** APPS_HELLO flag: text, and images from version 6 on, go between the two clipboards (ADR-0036, ADR-0038). */
     const val HELLO_CLIPBOARD = 2
 
+    /**
+     * APPS_HELLO flag, with [HELLO_CLIPBOARD] (ADR-0038, manual mode): what is copied on the host is
+     * offered, text too ([AppsFrame.ClipOffer] with its id and size), never sent unasked; the client
+     * asks for it piece by piece as for an image.
+     */
+    const val HELLO_CLIP_MANUAL = 4
+
     /** [AppsFrame.Ready.flags]: the clipboards are shared. */
     const val READY_CLIPBOARD = 1
+
+    /** [AppsFrame.Ready.flags]: the agent keeps to [HELLO_CLIP_MANUAL]. */
+    const val READY_CLIP_MANUAL = 2
 
     /** The longest text that goes between the clipboards, in UTF-8 bytes. */
     const val MAX_CLIP_TEXT = 1024 * 1024
@@ -98,6 +108,7 @@ object AppsCodec {
                     p.copyOfRange(from, p.size).decodeToString().split('\n').filter { it.isNotBlank() },
                     hover = flags and HELLO_HOVER != 0,
                     clipboard = flags and HELLO_CLIPBOARD != 0,
+                    clipManual = flags and HELLO_CLIP_MANUAL != 0,
                 )
             }
             AgentProtocol.Type.APPS_CATALOG -> AppsFrame.Catalog(p.copyOf())
@@ -163,7 +174,8 @@ object AppsCodec {
     internal fun payload(f: AppsFrame): ByteArray = when (f) {
         is AppsFrame.Hello -> {
             val head = if (f.version >= 2) {
-                val flags = (if (f.hover) HELLO_HOVER else 0) or (if (f.clipboard) HELLO_CLIPBOARD else 0)
+                val flags = (if (f.hover) HELLO_HOVER else 0) or (if (f.clipboard) HELLO_CLIPBOARD else 0) or
+                    (if (f.clipManual) HELLO_CLIP_MANUAL else 0)
                 byteArrayOf(f.version.toByte(), f.quality.toByte(), flags.toByte())
             } else {
                 byteArrayOf(f.version.toByte(), f.quality.toByte())
@@ -267,7 +279,7 @@ sealed interface AppsFrame : AgentFrame {
     /**
      * Client → agent, first frame: the protocol [version], the JPEG [quality] (as `SCREEN_HELLO`), the
      * published [apps] and (version 2 on) whether the host's pointer follows a plain [hover] and
-     * whether the clipboards are one. Sent again to change them.
+     * whether the clipboards are one, in [clipManual] only for what the user picks. Sent again to change them.
      */
     data class Hello(
         val version: Int,
@@ -275,6 +287,7 @@ sealed interface AppsFrame : AgentFrame {
         val apps: List<String>,
         val hover: Boolean = false,
         val clipboard: Boolean = false,
+        val clipManual: Boolean = false,
     ) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_HELLO
     }
@@ -385,7 +398,8 @@ sealed interface AppsFrame : AgentFrame {
     /**
      * Client → agent: something new was copied on the client; the host's clipboard is it from now on.
      * [kinds] are `AppsCodec.CLIP_*` bits, 0 (text) for an agent before version 6. Agent → client
-     * (version 6 on): the image [id] of [total] bytes was copied in a published app.
+     * (version 6 on): the image [id] of [total] bytes was copied in a published app; with
+     * [AppsCodec.HELLO_CLIP_MANUAL], the text or image ([kinds], one bit) too.
      */
     data class ClipOffer(val kinds: Int = 0, val id: Long = 0, val total: Long = 0) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_CLIP_OFFER
@@ -410,7 +424,7 @@ sealed interface AppsFrame : AgentFrame {
         override fun toString() = "ClipText(${text.length} chars)"
     }
 
-    /** The answer to [ClipGet] of an image, a PNG of [total] bytes: those [from] there on. A [total] of 0: there is none. */
+    /** The answer to [ClipGet] of an image, a PNG of [total] bytes (or of a host's text offered, its UTF-8): those [from] there on. A [total] of 0: there is none. */
     class ClipData(val id: Long, val total: Long, val from: Long, val bytes: ByteArray) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_CLIP_DATA
         override fun equals(other: Any?) =

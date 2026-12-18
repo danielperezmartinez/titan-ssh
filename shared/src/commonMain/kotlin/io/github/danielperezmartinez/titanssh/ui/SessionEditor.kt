@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import io.github.danielperezmartinez.titanssh.config.AppsSettings
+import io.github.danielperezmartinez.titanssh.config.ClipboardMode
 import io.github.danielperezmartinez.titanssh.config.ConfigController
 import io.github.danielperezmartinez.titanssh.config.GroupScope
 import io.github.danielperezmartinez.titanssh.config.Ids
@@ -90,7 +91,7 @@ fun SessionEditor(
     var type by remember { mutableStateOf(existing?.type ?: SessionType.TERMINAL) }
     var mousepad by remember { mutableStateOf(existing?.mousepad ?: MousepadSettings()) }
     var desktop by remember { mutableStateOf(existing?.desktop ?: DesktopSettings()) }
-    var appsClipboard by remember { mutableStateOf(existing?.apps?.clipboard ?: AppsSettings().clipboard) }
+    var appsClipboard by remember { mutableStateOf(existing?.apps?.clipboardMode ?: AppsSettings().clipboardMode) }
     var appsHover by remember { mutableStateOf(existing?.apps?.hover ?: AppsSettings().hover) }
     var scripts by remember { mutableStateOf(existing?.scripts ?: emptyList()) }
     var tunnels by remember { mutableStateOf(existing?.tunnels ?: emptyList()) }
@@ -188,7 +189,7 @@ private fun SessionForm(
     mousepad: MousepadSettings, onMousepad: (MousepadSettings) -> Unit,
     desktop: DesktopSettings, onDesktop: (DesktopSettings) -> Unit,
     appsHover: Boolean, onAppsHover: (Boolean) -> Unit,
-    appsClipboard: Boolean, onAppsClipboard: (Boolean) -> Unit,
+    appsClipboard: ClipboardMode, onAppsClipboard: (ClipboardMode) -> Unit,
     hostId: String?, onHostId: (String) -> Unit,
     usernameOverride: String, onUsernameOverride: (String) -> Unit,
     portOverride: String, onPortOverride: (String) -> Unit,
@@ -234,7 +235,7 @@ private fun SessionForm(
                 desktop = desktop,
                 // The apps are picked in the tab, against the destination's catalog.
                 // The published apps are chosen in the tab; only the editor's own fields change here.
-                apps = (existing?.apps ?: AppsSettings()).copy(hover = appsHover, clipboard = appsClipboard),
+                apps = (existing?.apps ?: AppsSettings()).copy(hover = appsHover, clipboardMode = appsClipboard),
             ),
         )
         onDone()
@@ -337,11 +338,7 @@ private fun SessionForm(
                         "el ratón; sin esto, el ratón del destino solo se mueve al hacer clic, arrastrar o usar la rueda.",
                 )
                 Gap()
-                TitanCheck("Compartir el portapapeles", appsClipboard, onCheckedChange = onAppsClipboard)
-                Caption(
-                    "Texto e imágenes. Lo que copias en estas apps llega a este dispositivo, y lo que copias aquí solo viaja " +
-                        "al destino cuando lo pegas en ellas. Se aplica al volver a abrir la sesión.",
-                )
+                ClipboardModeField(appsClipboard, onAppsClipboard, apps = true)
                 SectionHeader("Organización")
                 GroupPicker(controller, GroupScope.SESSIONS, config.sessionGroups, groupId, onGroupId)
                 Gap()
@@ -541,6 +538,40 @@ private fun DesktopFields(settings: DesktopSettings, onChange: (DesktopSettings)
         "En KDE y GNOME con Wayland, el destino no pregunta antes de compartir la pantalla: el " +
             "agente se autoriza al conectar. Se ve y se quita en el panel del agente. En los demás " +
             "escritorios no cambia nada.",
+    )
+    Gap()
+    ClipboardModeField(settings.clipboardMode, { onChange(settings.copy(clipboardMode = it)) }, apps = false)
+}
+
+/** How a session shares the clipboard with the host (ADR-0038), for remote [apps] or a remote desktop. */
+@Composable
+private fun ClipboardModeField(mode: ClipboardMode, onChange: (ClipboardMode) -> Unit, apps: Boolean) {
+    TitanSegmented(
+        "Compartir el portapapeles",
+        ClipboardMode.entries,
+        mode,
+        onChange,
+        optionLabel = {
+            when (it) {
+                ClipboardMode.AUTO -> "automático"
+                ClipboardMode.MANUAL -> "manual"
+                ClipboardMode.OFF -> "desactivado"
+            }
+        },
+    )
+    Spacer(Modifier.height(TitanDimens.SpaceXs))
+    val where = if (apps) "estas apps" else "el escritorio remoto"
+    val panel = if (isAndroidRuntime()) "el botón del portapapeles" else "Ctrl+Alt+Mayús+C"
+    Caption(
+        when (mode) {
+            ClipboardMode.AUTO ->
+                "Texto e imágenes. Lo que copias en $where llega a este dispositivo, y lo que copias aquí solo viaja " +
+                    "al destino cuando lo pegas allí."
+            ClipboardMode.MANUAL ->
+                "Cada equipo conserva su portapapeles y solo cruza lo que eliges en el panel del portapapeles ($panel): " +
+                    "«Pegar en el host» o «Traer a este dispositivo»."
+            ClipboardMode.OFF -> "No cruza nada entre los dos portapapeles."
+        } + " Se aplica al volver a abrir la sesión.",
     )
 }
 
