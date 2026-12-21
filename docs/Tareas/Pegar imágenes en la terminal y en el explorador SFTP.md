@@ -9,7 +9,7 @@ Prueba: 'Pegar una captura en Claude Code y en Codex abiertos por SSH (Linux y W
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-17T17:35:00+01:00
-Última modificación: 2026-12-18T15:10:00+01:00
+Última modificación: 2026-12-21T16:00:00+01:00
 ---
 
 # Pegar imágenes en la terminal y en el explorador SFTP
@@ -89,8 +89,7 @@ abierta y «Copiar imagen» trae la de un archivo.
 
 ## Cómo probarlo
 
-**Dónde**: la canary, desde el commit que deje esta rama (`clip-terminal`) en
-`main`. Escritorio (Linux o Windows) y Android. Destinos: uno Linux y uno
+**Dónde**: la canary desde el commit `6794f6b` de `main` (o posterior). Escritorio (Linux o Windows) y Android. Destinos: uno Linux y uno
 Windows con OpenSSH y SFTP, con Claude Code y Codex instalados y con sesión
 iniciada.
 

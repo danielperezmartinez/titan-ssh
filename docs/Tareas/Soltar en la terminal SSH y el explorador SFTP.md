@@ -9,7 +9,7 @@ Prueba: 'Arrastrar un archivo del gestor de archivos a una terminal SSH y al exp
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-18T13:00:00+01:00
-Última modificación: 2026-12-18T16:30:00+01:00
+Última modificación: 2026-12-21T16:00:00+01:00
 ---
 
 # Soltar en la terminal SSH y el explorador SFTP
@@ -45,7 +45,7 @@ subirlo. Usa `SessionTab.pasteFiles` y `SftpBrowser.upload` de
 
 ## Cómo probarlo
 
-**Dónde:** rama `clip-drag` (aún no está en `main` ni en la canary); app de
+**Dónde:** la canary desde el commit `6794f6b` de `main` (o posterior); app de
 escritorio en Linux o Windows y app de Android, contra cualquier destino SSH
 con SFTP.
 

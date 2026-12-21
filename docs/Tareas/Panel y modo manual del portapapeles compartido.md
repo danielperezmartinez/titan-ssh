@@ -9,7 +9,7 @@ Prueba: 'En una sesión de apps remotas en modo manual: abrir el panel con Ctrl+
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-17T17:35:00+01:00
-Última modificación: 2026-12-18T16:30:00+01:00
+Última modificación: 2026-12-21T16:00:00+01:00
 ---
 
 # Panel y modo manual del portapapeles compartido
@@ -98,8 +98,8 @@ tests.
 
 ## Cómo probarlo
 
-- **Dónde:** canary desde el commit de `main` que lleve esta rama (o build de
-  debug de la rama `clip-panel`), con el agente canary de ese mismo commit en
+- **Dónde:** la canary desde el commit `6794f6b` de `main` (o posterior), con el agente canary
+  de ese mismo commit en
   el destino (se actualiza solo al conectar). Destino KDE Plasma en Wayland.
 - **Preparación:** una sesión de aplicaciones remotas con una app que copie y
   pegue texto e imágenes (p. ej. Claude Code en Konsole, o un editor).

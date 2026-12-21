@@ -9,7 +9,7 @@ Prueba: 'Arrastrar un archivo de Dolphin remoto al escritorio o al explorador de
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-18T13:00:00+01:00
-Última modificación: 2026-12-18T16:30:00+01:00
+Última modificación: 2026-12-21T16:00:00+01:00
 ---
 
 # Sacar arrastrando de las ventanas remotas al cliente
@@ -50,7 +50,7 @@ los trozos de [[Soltar en las aplicaciones remotas y el escritorio remoto]].
 
 ## Cómo probarlo
 
-**Dónde:** rama `clip-drag`; cliente de escritorio (Linux o Windows) y
+**Dónde:** la canary desde el commit `6794f6b` de `main` (o posterior); cliente de escritorio (Linux o Windows) y
 destino KDE Plasma 6 en Wayland con el agente de la rama. Sesión de
 aplicaciones remotas con Dolphin y el portapapeles en automático o manual.
 

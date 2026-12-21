@@ -9,7 +9,7 @@ Prueba: 'Arrastrar un archivo del cliente a Dolphin o a un chat de una app remot
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-18T13:00:00+01:00
-Última modificación: 2026-12-18T16:30:00+01:00
+Última modificación: 2026-12-21T16:00:00+01:00
 ---
 
 # Soltar en las aplicaciones remotas y el escritorio remoto
@@ -63,7 +63,7 @@ si se hubiera soltado allí. Parte de
 
 ## Cómo probarlo
 
-**Dónde:** rama `clip-drag` (aún no está en `main` ni en la canary). Cliente
+**Dónde:** la canary desde el commit `6794f6b` de `main` (o posterior). Cliente
 de escritorio (Linux o Windows) y destino Linux con KDE Plasma 6 en Wayland,
 con el agente de la rama (canary) instalado. Sesión con el portapapeles en
 automático o manual.

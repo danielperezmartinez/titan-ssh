@@ -9,7 +9,7 @@ Prueba: 'Copiar y pegar texto e imágenes en los dos sentidos en el escritorio r
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-17T17:35:00+01:00
-Última modificación: 2026-12-18T15:10:00+01:00
+Última modificación: 2026-12-21T16:00:00+01:00
 ---
 
 # Portapapeles compartido en el escritorio remoto
@@ -87,7 +87,7 @@ mismos modos. Hoy «Pegar» teclea el texto y no se puede copiar del destino.
 
 ## Cómo probarlo
 
-**Dónde:** canary desde el commit que lleve esta rama a `main`, en el cliente
+**Dónde:** la canary desde el commit `6794f6b` de `main` (o posterior), en el cliente
 de escritorio y en Android. Destinos: un KDE Plasma (Wayland), un GNOME, un
 X11 y `<destino-windows>`, con el agente de esa canary.
 
