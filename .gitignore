@@ -46,3 +46,9 @@ docs/**/Screenshot_*.png
 docs/.obsidian/workspace*.json
 docs/.obsidian/community-plugins.json
 docs/.obsidian/plugins/
+
+# Go binaries built inside agent/ by hand (go build without -o).
+/agent/titan-agent
+/agent/titan-winprobe
+/agent/titan-appsprobe
+/agent/titan-screenprobe
