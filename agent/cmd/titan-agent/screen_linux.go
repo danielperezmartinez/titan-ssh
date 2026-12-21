@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	sharedclip "github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
 	"sync"
 
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/graphical"
@@ -72,7 +73,7 @@ func openX11Screen(s graphical.Session) (*screenSource, error) {
 	}
 	var mu sync.Mutex
 	capturer := screen.NewX11(x, ptr)
-	return &screenSource{
+	src := &screenSource{
 		capturer: capturer,
 		input:    inject.NewHandler(inj, &mu),
 		close: func() {
@@ -81,7 +82,17 @@ func openX11Screen(s graphical.Session) (*screenSource, error) {
 			ptr.Close()
 			x.Close()
 		},
-	}, nil
+	}
+	// The clipboard on a third connection: it reads the server's events.
+	if cx, err := dialX11(s); err == nil {
+		src.clipboard = sharedclip.X11(cx)
+		closeScreen := src.close
+		src.close = func() {
+			closeScreen()
+			cx.Close()
+		}
+	}
+	return src, nil
 }
 
 // directInput serves a mouse pad (--input) on X11 in this process: the SSH

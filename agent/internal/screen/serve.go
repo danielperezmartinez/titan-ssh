@@ -6,6 +6,8 @@ import (
 	"compress/zlib"
 	"encoding/binary"
 	"errors"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/drop"
 	"image"
 	"io"
 	"sync"
@@ -89,6 +91,19 @@ type Options struct {
 	ActiveInterval time.Duration
 	// HelloTimeout bounds the wait for SCREEN_HELLO.
 	HelloTimeout time.Duration
+	// DropDir is where what the client drops is kept until it is let go on
+	// the desktop (ADR-0039); empty: no drops.
+	DropDir string
+	// Drop lets a drop go at x, y of the frame: protocol.DropDone or
+	// DropRefused, or drop.ErrUnsupported. Nil leaves the files in the
+	// downloads folder.
+	Drop func(x, y int, c drop.Content) (uint8, error)
+	// Clipboard, if not nil, is the desktop's clipboard, shared when the
+	// client asks for it in SCREEN_HELLO.
+	Clipboard clip.Backend
+	// Logf, if not nil, gets what goes wrong with the clipboard, never its
+	// content.
+	Logf func(format string, args ...any)
 }
 
 func (o Options) withDefaults() Options {
@@ -143,6 +158,15 @@ type session struct {
 	inputAt            time.Time
 	done               chan struct{}
 	readErr            error
+	// The clipboard (clip.go) and where its frames go.
+	clip *clip.Link
+	// What the client drops, nil until it asks.
+	drop *drop.Receiver
+	out  *writer
+	// dropper makes drop when the client asks; nil when the agent takes none.
+	dropper func() *drop.Receiver
+	// failed gets an error of a frame the reader sent.
+	failed chan error
 }
 
 func (s *session) signal() { poke(s.wake) }
@@ -168,10 +192,43 @@ func Serve(conn io.ReadWriter, cap Capturer, input InputHandler, opt Options) er
 	s := &session{
 		sentAt: map[uint32]time.Time{}, auto: autoStart, wake: make(chan struct{}, 1),
 		input: make(chan struct{}, 1), inputCursor: make(chan struct{}, 1), done: make(chan struct{}),
+		out: &writer{w: bufio.NewWriterSize(conn, 64*1024)}, failed: make(chan error, 1),
+	}
+	s.clip = clip.New(opt.Clipboard, clip.Options{
+		Emit: s.out.send,
+		Fail: func(err error) {
+			select {
+			case s.failed <- err:
+			default:
+			}
+		},
+		Done: s.done,
+		Logf: opt.Logf,
+	})
+	if opt.DropDir != "" {
+		place := func(window uint32, x, y int, c drop.Content) (uint8, error) {
+			if window != 0 {
+				return protocol.DropRefused, nil
+			}
+			if opt.Drop == nil {
+				return 0, drop.ErrUnsupported
+			}
+			return opt.Drop(x, y, c)
+		}
+		s.dropper = func() *drop.Receiver {
+			return drop.NewReceiver(opt.DropDir, func(f protocol.Frame) error { return s.out.send(f) }, place)
+		}
 	}
 	if input != nil {
 		defer input.Release()
 	}
+	defer func() {
+		s.mu.Lock()
+		if s.drop != nil {
+			s.drop.Close()
+		}
+		s.mu.Unlock()
+	}()
 	go s.read(conn, input)
 
 	select {
@@ -182,7 +239,7 @@ func Serve(conn io.ReadWriter, cap Capturer, input InputHandler, opt Options) er
 		return ErrNoHello
 	}
 
-	out := &writer{w: bufio.NewWriterSize(conn, 64*1024)}
+	out := s.out
 	var blocked atomic.Bool
 	stop := make(chan struct{})
 	cursorDone := make(chan struct{})
@@ -218,6 +275,17 @@ func (o *writer) emit(f protocol.Frame) error {
 	defer o.mu.Unlock()
 	_, err := o.w.Write(protocol.Encode(f))
 	return err
+}
+
+// send emits f and flushes it: a frame that does not belong to a screen
+// frame, which nothing else would flush.
+func (o *writer) send(f protocol.Frame) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, err := o.w.Write(protocol.Encode(f)); err != nil {
+		return err
+	}
+	return o.w.Flush()
 }
 
 func (o *writer) flush() error {
@@ -309,6 +377,8 @@ func (s *session) serveFrames(cap Capturer, out *writer, blocked *atomic.Bool, o
 			return nil
 		case <-cursorDone:
 			return errCursorEnded
+		case err := <-s.failed:
+			return err
 		default:
 		}
 
@@ -441,7 +511,8 @@ func (s *session) serveFrames(cap Capturer, out *writer, blocked *atomic.Bool, o
 // read handles the client's frames until the connection ends.
 func (s *session) read(conn io.Reader, input InputHandler) {
 	defer close(s.done)
-	dec := &protocol.Decoder{Max: protocol.MaxInputPayload}
+	// Text of the clipboard comes whole, pieces of an image up to ClipPiece.
+	dec := &protocol.Decoder{Max: protocol.MaxClipText}
 	buf := make([]byte, 16*1024)
 	for {
 		n, err := conn.Read(buf)
@@ -472,8 +543,20 @@ func (s *session) handle(f protocol.Frame, input InputHandler) {
 		first := !s.hello
 		s.hello = true
 		s.mu.Unlock()
+		if f.Version >= 2 {
+			s.hello2(f)
+		}
 		if first {
 			s.signal()
+		}
+	case protocol.TypeAppsClipOffer, protocol.TypeAppsClipText, protocol.TypeAppsClipGet, protocol.TypeAppsClipData:
+		s.clip.Handle(f)
+	case protocol.TypeAppsDrop, protocol.TypeAppsDropData, protocol.TypeAppsDropCancel:
+		s.mu.Lock()
+		r := s.drop
+		s.mu.Unlock()
+		if r != nil {
+			r.Handle(f)
 		}
 	case protocol.TypeScreenAck:
 		s.mu.Lock()
@@ -499,6 +582,33 @@ func (s *session) handle(f protocol.Frame, input InputHandler) {
 		s.mu.Unlock()
 		poke(s.input)
 		poke(s.inputCursor)
+	}
+}
+
+// hello2 answers a SCREEN_HELLO of version 2 with APPS_READY: whether the
+// clipboard is shared, and how.
+func (s *session) hello2(f protocol.Frame) {
+	manual := f.Flags&protocol.ScreenClipManual != 0
+	ready := protocol.Frame{Type: protocol.TypeAppsReady, Version: protocol.AppsVersion}
+	if s.clip.Set(f.Flags&protocol.ScreenClipboard != 0, true, manual) {
+		ready.Flags |= protocol.AppsReadyClipboard
+		if manual {
+			ready.Flags |= protocol.AppsReadyClipManual
+		}
+	}
+	s.mu.Lock()
+	if f.Flags&protocol.ScreenDrop != 0 && s.dropper != nil && s.drop == nil {
+		s.drop = s.dropper()
+	}
+	if s.drop != nil {
+		ready.Flags |= protocol.AppsReadyDrop
+	}
+	s.mu.Unlock()
+	if err := s.out.send(ready); err != nil {
+		select {
+		case s.failed <- err:
+		default:
+		}
 	}
 }
 

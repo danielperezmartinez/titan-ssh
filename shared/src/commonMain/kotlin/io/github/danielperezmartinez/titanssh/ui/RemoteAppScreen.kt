@@ -53,7 +53,9 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -128,6 +130,8 @@ fun RemoteAppScreen(
     val clipPanel by (apps.clipboard?.panelOpen ?: MutableStateFlow(false)).collectAsState()
 
     var view by remember { mutableStateOf(IntSize.Zero) }
+    // Where the window's pane is in the root, where a drop's point is told.
+    var paneAt by remember { mutableStateOf(Offset.Zero) }
     // The user's zoom and the point of the area in the middle; null fits it.
     var zoomed by remember { mutableStateOf<RemoteAppPane?>(null) }
     LaunchedEffect(shown?.key) { zoomed = null }
@@ -246,6 +250,12 @@ fun RemoteAppScreen(
                 }
                 .focusable()
                 .onSizeChanged { view = it }
+                .onGloballyPositioned { paneAt = it.positionInRoot() }
+                .acceptDrops(enabled = { apps.drop?.enabled == true && live }) { x, y, items ->
+                    val (fx, fy) = pane()?.toFrame(x - paneAt.x, y - paneAt.y) ?: return@acceptDrops false
+                    val number = current?.key?.let(apps::numberOf) ?: return@acceptDrops false
+                    apps.drop?.drop(number, fx, fy, items) == true
+                }
                 .pointerInput(tab.id, key) {
                     mouseOnWindow(::pointAt, ::button, ::scroll)
                 }

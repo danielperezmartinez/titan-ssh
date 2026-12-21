@@ -149,9 +149,15 @@ type client struct {
 
 func startSession(t *testing.T, b Backend, apps ...string) *client {
 	t.Helper()
+	return startSessionWith(t, b, Options{}, apps...)
+}
+
+func startSessionWith(t *testing.T, b Backend, opt Options, apps ...string) *client {
+	t.Helper()
 	a, z := net.Pipe()
 	errc := make(chan error, 1)
-	go func() { errc <- Serve(a, b, Options{SyncInterval: 20 * time.Millisecond}) }()
+	opt.SyncInterval = 20 * time.Millisecond
+	go func() { errc <- Serve(a, b, opt) }()
 	c := &client{t: t, conn: z, frames: make(chan protocol.Frame, 1024)}
 	go func() {
 		dec := &protocol.Decoder{Max: protocol.MaxAppsPayload}

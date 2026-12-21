@@ -10,7 +10,7 @@ package io.github.danielperezmartinez.titanssh.terminal
  */
 object AppsCodec {
     /** The remote apps protocol version this client speaks. */
-    const val VERSION = 6
+    const val VERSION = 7
 
     /** The first version whose agent understands [AppsFrame.Hide]. */
     const val HIDE_VERSION = 5
@@ -43,6 +43,15 @@ object AppsCodec {
      * asks for it piece by piece as for an image.
      */
     const val HELLO_CLIP_MANUAL = 4
+
+    /** `APPS_HELLO` flag (version 7 on), the client drops on the windows (ADR-0039). */
+    const val HELLO_DROP = 8
+
+    /** `APPS_READY` flag: the agent takes the client's drops. */
+    const val READY_DROP = 4
+
+    /** The first version that takes drops. */
+    const val DROP_VERSION = 7
 
     /** [AppsFrame.Ready.flags]: the clipboards are shared. */
     const val READY_CLIPBOARD = 1
@@ -109,6 +118,7 @@ object AppsCodec {
                     hover = flags and HELLO_HOVER != 0,
                     clipboard = flags and HELLO_CLIPBOARD != 0,
                     clipManual = flags and HELLO_CLIP_MANUAL != 0,
+                    drop = flags and HELLO_DROP != 0,
                 )
             }
             AgentProtocol.Type.APPS_CATALOG -> AppsFrame.Catalog(p.copyOf())
@@ -175,7 +185,8 @@ object AppsCodec {
         is AppsFrame.Hello -> {
             val head = if (f.version >= 2) {
                 val flags = (if (f.hover) HELLO_HOVER else 0) or (if (f.clipboard) HELLO_CLIPBOARD else 0) or
-                    (if (f.clipManual) HELLO_CLIP_MANUAL else 0)
+                    (if (f.clipManual) HELLO_CLIP_MANUAL else 0) or
+                    (if (f.drop) HELLO_DROP else 0)
                 byteArrayOf(f.version.toByte(), f.quality.toByte(), flags.toByte())
             } else {
                 byteArrayOf(f.version.toByte(), f.quality.toByte())
@@ -288,6 +299,7 @@ sealed interface AppsFrame : AgentFrame {
         val hover: Boolean = false,
         val clipboard: Boolean = false,
         val clipManual: Boolean = false,
+        val drop: Boolean = false,
     ) : AppsFrame {
         override val type get() = AgentProtocol.Type.APPS_HELLO
     }

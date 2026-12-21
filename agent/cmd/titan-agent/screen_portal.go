@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	sharedclip "github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
 	"image"
 	"math"
 	"os"
@@ -13,12 +15,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/apps"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/dbus"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/drop"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/graphical"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/inject"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/kwin"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/pipewire"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/portal"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/protocol"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 )
 
@@ -65,6 +70,9 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	if addr == "" {
 		return nil, errNoWay
 	}
+	if os.Getenv("TITAN_AGENT_DEBUG") != "" {
+		portal.Debugf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "portal: "+format+"\n", args...) }
+	}
 	bus, err := dbus.Dial(addr)
 	if err != nil {
 		return nil, errNoWay
@@ -91,13 +99,22 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	}
 	started := time.Now()
 	var (
-		streams  []portal.Stream
-		dev      inject.PortalDevice
-		embedded bool
-		fd       int
-		smooth   func(dx, dy float64) error
-		wheel    func(dx, dy int) error
+		streams   []portal.Stream
+		dev       inject.PortalDevice
+		embedded  bool
+		fd        int
+		smooth    func(dx, dy float64) error
+		wheel     func(dx, dy int) error
+		clipboard sharedclip.Backend
 	)
+	if s.WaylandDisplay != "" {
+		// KWin and the wlroots family share their clipboard through a data
+		// control protocol; GNOME has none, and gets the portal's below.
+		if b, closeClip, err := sharedclip.DialWayland(wayland.SocketPath(s.RuntimeDir, s.WaylandDisplay)); err == nil {
+			closers = append(closers, closeClip)
+			clipboard = b
+		}
+	}
 	if s.Family() == graphical.FamilyGNOME && gnomeUnattended() {
 		// GNOME with the unattended access: Mutter's own API, no dialog.
 		m, err := portal.OpenMutter(ctx, bus, false)
@@ -105,6 +122,10 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 			return nil, withCode(codeScreenCapture, err)
 		}
 		closers = append(closers, m.Close)
+		if c, err := m.Clipboard(ctx); err == nil && clipboard == nil {
+			closers = append(closers, c.Close)
+			clipboard = sharedclip.Portal(c)
+		}
 		streams, dev, embedded = m.Streams, m, true
 		if fd, err = dialUserPipeWire(s); err != nil {
 			return nil, withCode(codeScreenCapture, err)
@@ -116,6 +137,9 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 			RestoreToken:   readPortalToken(),
 			ConsentTimeout: portalConsentTimeout,
 			EmbeddedCursor: s.Family() == graphical.FamilyGNOME,
+			// KDE's clipboard goes through its data control protocol (below),
+			// which needs no permission of the portal.
+			Clipboard: s.Family() != graphical.FamilyKDE,
 		})
 		switch {
 		case errors.Is(err, portal.ErrUnavailable):
@@ -130,6 +154,10 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 			writePortalToken(sess.RestoreToken)
 		}
 		streams, dev, embedded = sess.Streams, sess, sess.CursorMode != portal.CursorMetadata
+		if c, err := sess.Clipboard(); err == nil && clipboard == nil {
+			closers = append(closers, c.Close)
+			clipboard = sharedclip.Portal(c)
+		}
 		if s.Family() == graphical.FamilyKDE {
 			smooth = sess.PointerAxis
 			if w, err := kwin.OpenWheel(bus, appName()); err == nil {
@@ -189,11 +217,27 @@ func openPortalScreen(s graphical.Session) (*screenSource, error) {
 	inj.Wheel = wheel
 	inj.LayoutKeysyms = s.Family() == graphical.FamilyGNOME
 	ok = true
-	return &screenSource{
-		capturer: comp,
-		input:    inject.NewHandler(inj, &mu),
-		close:    cleanup,
-	}, nil
+	src := &screenSource{
+		capturer:  comp,
+		input:     inject.NewHandler(inj, &mu),
+		clipboard: clipboard,
+		close:     cleanup,
+	}
+	if s.Family() == graphical.FamilyKDE {
+		src.drop = kwinDrop(s, &mu, func(x, y int) (int, int, bool) {
+			node, px, py, ok := locate(x, y)
+			if !ok {
+				return 0, 0, false
+			}
+			for _, st := range streams {
+				if st.Node == node {
+					return st.X + int(math.Round(px)), st.Y + int(math.Round(py)), true
+				}
+			}
+			return 0, 0, false
+		})
+	}
+	return src, nil
 }
 
 // portalPart is one monitor of a portal session: a PipeWire stream.
@@ -259,5 +303,29 @@ func readPortalToken() string {
 func writePortalToken(tok string) {
 	if screenStateDir != "" {
 		writeTokenFile(screenStateDir, portalTokenFile, tok)
+	}
+}
+
+// kwinDrop lets a drop go on a KDE desktop (ADR-0039) with a drag of the
+// agent's own through KWin, as on a remote app window: desktop gives the
+// desktop's point under a point of the frame; mu holds the input meanwhile.
+// The connection to KWin is opened on the first drop.
+func kwinDrop(s graphical.Session, mu *sync.Mutex, desktop func(x, y int) (int, int, bool)) func(int, int, drop.Content) (uint8, error) {
+	var kw *kwin.Conn
+	return func(x, y int, c drop.Content) (uint8, error) {
+		dx, dy, ok := desktop(x, y)
+		if !ok {
+			return protocol.DropRefused, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if kw == nil {
+			var err error
+			if kw, err = kwin.Dial(wayland.SocketPath(s.RuntimeDir, s.WaylandDisplay)); err != nil {
+				kw = nil
+				return 0, drop.ErrUnsupported
+			}
+		}
+		return apps.WaylandDrop(kw.Drop, dx, dy, c)
 	}
 }

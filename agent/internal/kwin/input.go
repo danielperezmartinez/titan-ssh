@@ -2,7 +2,12 @@
 
 package kwin
 
-import "github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
+import (
+	"image"
+	"os"
+
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/wayland"
+)
 
 // Input is org_kde_kwin_fake_input as an inject.PortalDevice: the pointer in
 // the compositor's logical coordinates (the stream argument is ignored: there
@@ -72,4 +77,16 @@ func boolState(b bool) uint32 {
 		return 1
 	}
 	return 0
+}
+
+// Drop drags content of these MIME types onto point p of the desktop and
+// lets it go there (wayland.Drop), with this connection's fake input.
+func (c *Conn) Drop(p image.Point, mimes []string, send func(mime string, w *os.File)) (wayland.DropResult, error) {
+	return wayland.Drop(c.wl, c.outs, c.Input(), p, mimes, send)
+}
+
+// Catch takes a drag of the host's going on under the pointer at p
+// (wayland.Catch).
+func (c *Conn) Catch(p image.Point, want func([]string) []string, limit func(string) int) (*wayland.Caught, error) {
+	return wayland.Catch(c.wl, c.outs, c.Input(), p, want, limit)
 }

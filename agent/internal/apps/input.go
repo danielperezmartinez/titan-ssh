@@ -103,21 +103,29 @@ func (s *server) movePointer(activate bool) bool {
 	if !ok {
 		return false
 	}
+	hx, hy, ok := s.hostPoint(num, x, y, activate)
+	return ok && s.b.Input().MoveTo(hx, hy) == nil
+}
+
+// hostPoint is the desktop's point under x, y of window num's frame, if that
+// is in the window's client area or a popup of it; activate first raises and
+// focuses the window, and brings the point onto a screen.
+func (s *server) hostPoint(num uint32, x, y int, activate bool) (int, int, bool) {
 	sv := s.window(num)
 	if sv == nil {
-		return false
+		return 0, 0, false
 	}
 	sv.mu.Lock()
 	win, client, shape, scale := sv.win, sv.client, sv.shape, sv.scale
 	sv.mu.Unlock()
 	if !inside(x, y, client) && !insideAny(x, y, shape) {
-		return false
+		return 0, 0, false
 	}
 	// From the frame's pixels to the desktop's.
 	x, y = logical(x, scale), logical(y, scale)
 	if activate {
 		if err := s.b.Activate(win.ID); err != nil {
-			return false
+			return 0, 0, false
 		}
 		// Activating may have moved it (a window raised from another
 		// desktop): place the point with the window as it is now.
@@ -133,7 +141,7 @@ func (s *server) movePointer(activate bool) bool {
 			}
 		}
 	}
-	return s.b.Input().MoveTo(win.Frame.X+x, win.Frame.Y+y) == nil
+	return win.Frame.X + x, win.Frame.Y + y, true
 }
 
 // hoverPointer follows the client's pointer on a plain hover, when the

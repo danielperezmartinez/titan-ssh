@@ -12,8 +12,12 @@ import (
 //
 // Payloads, big-endian:
 //
-//	SCREEN_HELLO      version u8, quality u8         client -> agent, first frame; quality 0 = lossless only,
-//	                                                 1..100 = highest JPEG quality, QualityAuto = adapt to the link
+//	SCREEN_HELLO      version u8, quality u8,        client -> agent, first frame; quality 0 = lossless only,
+//	                  [flags u8 from version 2]      1..100 = highest JPEG quality, QualityAuto = adapt to the link;
+//	                                                 flags as ScreenClip*. From version 2 the agent answers
+//	                                                 with APPS_READY (apps.go), whose flags say whether the
+//	                                                 clipboard is shared; the APPS_CLIP_* frames then go on
+//	                                                 this connection too, as on a remote apps one
 //	SCREEN_SIZE       width u16, height u16          the screen's size; a whole frame follows
 //	SCREEN_TILE       x u16, y u16, w u16, h u16,    one rectangle of the next frame
 //	                  encoding u8, data
@@ -35,7 +39,19 @@ import (
 // lacks.
 
 // ScreenVersion is the screen protocol version this side speaks.
-const ScreenVersion = 1
+const ScreenVersion = 2
+
+// SCREEN_HELLO flags (version 2 on).
+const (
+	// ScreenClipboard: text and images go between the two clipboards.
+	ScreenClipboard uint8 = 1 << 0
+	// ScreenClipManual: with ScreenClipboard, the manual mode, as
+	// AppsClipManual.
+	ScreenClipManual uint8 = 1 << 1
+	// ScreenDrop: the client drops on the remote desktop (ADR-0039), with
+	// the drop frames and window 0; APPS_READY answers with AppsReadyDrop.
+	ScreenDrop uint8 = 1 << 2
+)
 
 // QualityAuto asks the agent to pick the JPEG quality from how fast frames are
 // acknowledged.
@@ -58,6 +74,9 @@ func encodeScreen(f Frame) []byte {
 	be := binary.BigEndian
 	switch f.Type {
 	case TypeScreenHello:
+		if f.Version >= 2 {
+			return []byte{f.Version, f.Quality, f.Flags}
+		}
 		return []byte{f.Version, f.Quality}
 	case TypeScreenSize:
 		b := make([]byte, 4)
@@ -114,6 +133,9 @@ func decodeScreen(f Frame, p []byte) (Frame, error) {
 	switch f.Type {
 	case TypeScreenHello:
 		f.Version, f.Quality = p[0], p[1]
+		if len(p) > 2 {
+			f.Flags = p[2]
+		}
 	case TypeScreenSize:
 		f.Width, f.Height = int(be.Uint16(p[0:])), int(be.Uint16(p[2:]))
 	case TypeScreenTile:

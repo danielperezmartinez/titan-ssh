@@ -77,6 +77,8 @@ class RemoteApps(
     /** The clipboard shared with the host, null if the session does not share it. */
     val clipboard: RemoteClipboard? = null,
     private val newSurface: (width: Int, height: Int) -> ScreenSurface,
+    /** What the user drops on the windows (ADR-0039), null if the session does not let it. */
+    val drop: RemoteDrop? = null,
 ) {
     private val _windows = MutableStateFlow<List<RemoteAppWindow>>(emptyList())
 
@@ -134,6 +136,7 @@ class RemoteApps(
     fun connectionStarted() {
         _ready.value = null
         clipboard?.connecting()
+        drop?.connecting()
         _windows.update { list -> list.map { it.copy(number = 0, stale = true) } }
     }
 
@@ -182,9 +185,11 @@ class RemoteApps(
             is AppsFrame.Ready -> {
                 _ready.value = frame
                 clipboard?.receive(frame)
+                drop?.ready(frame.flags)
             }
             is AppsFrame.Shown -> _shownOnHost.value = frame.shown
             is AppsFrame.ClipGet, is AppsFrame.ClipText, is AppsFrame.ClipOffer, is AppsFrame.ClipData -> clipboard?.receive(frame)
+            is DropFrame -> drop?.receive(frame)
             is AgentFrame.CursorShape -> cursorShape(frame)
             is AppsFrame.Window -> window(frame)
             is AppsFrame.WindowGone -> {

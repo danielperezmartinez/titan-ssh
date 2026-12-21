@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -293,10 +294,21 @@ private fun RemoteWindow(
             send { AppsFrame.Resize(it, view.width.coerceIn(1, 0xFFFF), view.height.coerceIn(1, 0xFFFF)) }
         }
 
-        Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }) {
+        val drop = apps.drop
+        val dragScope = rememberCoroutineScope()
+        val dragOut = remember(drop) { drop?.let { DesktopDragOut(it, dragScope) } }
+        Box(
+            Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }
+                .acceptDrops(enabled = { drop?.enabled == true && !current.stale && live }) { x, y, items ->
+                    val n = number() ?: return@acceptDrops false
+                    drop?.drop(n, current.content.x + x, current.content.y + y, items) == true
+                },
+        ) {
             Canvas(
                 Modifier.fillMaxSize().pointerInput(key) {
-                    remoteMouse(current = { current.content.x to current.content.y }, shownPointer, mover) { frame -> sendWith(frame, ::send, sendInput) }
+                    remoteMouse(current = { current.content.x to current.content.y }, shownPointer, mover, onLeave = dragOut?.let { it::left }) { frame ->
+                        sendWith(frame, ::send, sendInput)
+                    }
                 },
             ) {
                 val s = current.surface ?: return@Canvas
@@ -311,6 +323,7 @@ private fun RemoteWindow(
                     )
                 }
             }
+            if (drop != null) DropProgressBar(drop, Modifier.align(androidx.compose.ui.Alignment.BottomStart))
         }
 
         // The menus that stick out of the remote window, beside this one.
@@ -433,9 +446,11 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.remoteMo
     current: () -> Pair<Int, Int>,
     pointer: ShownPointer,
     mover: WindowMover? = null,
+    onLeave: ((MouseEvent) -> Unit)? = null,
     out: (MouseOut) -> Unit,
 ) = awaitPointerEventScope {
     var buttons = 0
+    var leftWhilePressed = false
     var lastX = -1
     var lastY = -1
     while (true) {
@@ -447,6 +462,13 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.remoteMo
         }
         event.awtEventOrNull?.component?.let(pointer::over)
         if (mover?.moving == true) mover.follow()
+        // Dragging out of the window: what the host's app drags may come here (ADR-0039).
+        val outside = change.position.x < 0 || change.position.y < 0 || change.position.x >= size.width || change.position.y >= size.height
+        if (buttons and 1 != 0 && event.buttons.isPrimaryPressed && outside && !leftWhilePressed && mover?.moving != true) {
+            leftWhilePressed = true
+            (event.awtEventOrNull as? MouseEvent)?.let { onLeave?.invoke(it) }
+        }
+        if (!event.buttons.isPrimaryPressed) leftWhilePressed = false
         val (ox, oy) = current()
         val x = ox + change.position.x.roundToInt()
         val y = oy + change.position.y.roundToInt()

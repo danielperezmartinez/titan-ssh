@@ -48,6 +48,7 @@ import io.github.danielperezmartinez.titanssh.terminal.ClipboardPaste
 import io.github.danielperezmartinez.titanssh.terminal.ConnectionQuality
 import io.github.danielperezmartinez.titanssh.terminal.QualityGrade
 import io.github.danielperezmartinez.titanssh.terminal.SessionTab
+import io.github.danielperezmartinez.titanssh.terminal.Dropped
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
 import io.github.danielperezmartinez.titanssh.terminal.TabStatus
 import io.github.danielperezmartinez.titanssh.terminal.readClipboardPaste
@@ -177,7 +178,16 @@ fun SftpView(
         }
     }
 
-    Column(modifier.fillMaxSize().background(TitanColors.Canvas)) {
+    // Dropped here (ADR-0039): its files go up to the folder open, as the upload button's.
+    val dropFiles: (List<Dropped>) -> Boolean = { items ->
+        val files = items.filterIsInstance<Dropped.File>().filter { '/' !in it.path }.map { it.source }
+        if (files.isNotEmpty()) browser.upload(files)
+        files.isNotEmpty()
+    }
+    Column(
+        modifier.fillMaxSize().background(TitanColors.Canvas)
+            .acceptDrops(enabled = { status.phase == TabPhase.CONNECTED }) { _, _, items -> dropFiles(items) },
+    ) {
         pendingHostKey?.let { pending ->
             HostKeyPromptBar(
                 fingerprint = pending.info.fingerprintSha256,

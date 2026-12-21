@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	sharedclip "github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
 
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 )
@@ -28,3 +29,6 @@ func deleteDesktopTask(string) error { return nil }
 func openDesktopScreen() (screen.Capturer, func(), error) {
 	return nil, nil, withCode(codeScreenUnsupported, errors.New("no desktop helper serves the remote desktop on this system"))
 }
+
+// helperClipboard: there is no desktop helper here.
+func helperClipboard() (sharedclip.Backend, func()) { return nil, func() {} }

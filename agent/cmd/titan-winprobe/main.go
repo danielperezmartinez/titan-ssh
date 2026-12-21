@@ -328,10 +328,18 @@ func main() {
 			mu.Unlock()
 			fi.click(gx, gy, button)
 		case "drag":
-			// drag:x0,y0,x1,y1 relative to the client area.
+			// drag:x0,y0,x1,y1[,hold] relative to the client area; hold
+			// (a duration) keeps the button down at the end.
 			parts := strings.Split(arg, ",")
+			var hold time.Duration
+			if len(parts) == 5 {
+				var err error
+				hold, err = time.ParseDuration(parts[4])
+				check(err)
+				parts = parts[:4]
+			}
 			if len(parts) != 4 {
-				fail("drag needs x0,y0,x1,y1")
+				fail("drag needs x0,y0,x1,y1[,hold]")
 			}
 			v := make([]float64, 4)
 			for i, p := range parts {
@@ -342,7 +350,7 @@ func main() {
 			mu.Lock()
 			cx, cy := float64(target.cx), float64(target.cy)
 			mu.Unlock()
-			fi.drag(cx+v[0], cy+v[1], cx+v[2], cy+v[3])
+			fi.drag(cx+v[0], cy+v[1], cx+v[2], cy+v[3], hold)
 		case "snap":
 			snap()
 		case "raw":
@@ -438,7 +446,7 @@ func (f *fakeInput) click(x, y float64, button uint32) {
 
 // drag presses the left button at (x0, y0), moves to (x1, y1) in steps and
 // releases there: a window's edge, a selection.
-func (f *fakeInput) drag(x0, y0, x1, y1 float64) {
+func (f *fakeInput) drag(x0, y0, x1, y1 float64, hold time.Duration) {
 	check(f.conn.Request(f.obj, 9, wayland.Fixed(x0), wayland.Fixed(y0)))
 	check(f.conn.Roundtrip())
 	time.Sleep(80 * time.Millisecond)
@@ -449,6 +457,11 @@ func (f *fakeInput) drag(x0, y0, x1, y1 float64) {
 		check(f.conn.Request(f.obj, 9, wayland.Fixed(x0+(x1-x0)*t), wayland.Fixed(y0+(y1-y0)*t)))
 		check(f.conn.Roundtrip())
 		time.Sleep(20 * time.Millisecond)
+	}
+	// Held at the end, moving a little, for a drag that starts late.
+	for end := time.Now().Add(hold); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		check(f.conn.Request(f.obj, 9, wayland.Fixed(x1+float64(time.Now().UnixMilli()/50%2)), wayland.Fixed(y1)))
+		check(f.conn.Roundtrip())
 	}
 	check(f.conn.Request(f.obj, 2, uint32(0x110), uint32(0)))
 	check(f.conn.Roundtrip())

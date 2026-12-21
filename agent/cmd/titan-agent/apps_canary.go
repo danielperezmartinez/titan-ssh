@@ -36,5 +36,5 @@ func runApps(stateDir string) error {
 	if os.Getenv("TITAN_AGENT_DEBUG") != "" {
 		apps.Debugf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
 	}
-	return apps.Serve(stdio(), b, apps.Options{})
+	return apps.Serve(stdio(), b, apps.Options{DropDir: dropDir()})
 }

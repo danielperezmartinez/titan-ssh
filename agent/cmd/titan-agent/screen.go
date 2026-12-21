@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	sharedclip "github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/drop"
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/screen"
 )
 
@@ -46,7 +48,18 @@ func runScreen(stateDir string) error {
 		return err
 	}
 	defer src.close()
-	return screen.Serve(stdio(), src.capturer, src.input, screen.Options{})
+	return screen.Serve(stdio(), src.capturer, src.input, screen.Options{
+		Clipboard: src.clipboard, Logf: clipLogf(), DropDir: dropDir(), Drop: src.drop,
+	})
+}
+
+// clipLogf logs what goes wrong with the clipboard (never its content) to
+// stderr with TITAN_AGENT_DEBUG; nil otherwise.
+func clipLogf() func(string, ...any) {
+	if os.Getenv("TITAN_AGENT_DEBUG") == "" {
+		return nil
+	}
+	return func(format string, args ...any) { fmt.Fprintf(os.Stderr, "screen: "+format+"\n", args...) }
 }
 
 // stdio is this process's stdin and stdout, the SSH exec channel.
@@ -62,7 +75,13 @@ func stdio() io.ReadWriter {
 type screenSource struct {
 	capturer screen.Capturer
 	input    screen.InputHandler
-	close    func()
+	// clipboard is the desktop's clipboard, nil where it cannot be shared:
+	// «Pegar» then types the text (ADR-0038).
+	clipboard sharedclip.Backend
+	// drop lets a drop go at a point of the frame (ADR-0039); nil leaves the
+	// files in the downloads folder.
+	drop  func(x, y int, c drop.Content) (uint8, error)
+	close func()
 }
 
 // registerViewer takes this process's viewer lock and returns its release.

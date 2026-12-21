@@ -95,6 +95,13 @@ object AgentProtocol {
         APPS_HIDE(44),
         APPS_SHOWN(45),
         APPS_CLIP_DATA(46),
+        APPS_DROP(60),
+        APPS_DROP_GET(61),
+        APPS_DROP_DATA(62),
+        APPS_DROP_DONE(63),
+        APPS_DROP_CANCEL(64),
+        APPS_DRAG_OUT(65),
+        APPS_DRAG_OFFER(66),
         ;
 
         companion object {
@@ -180,7 +187,11 @@ object AgentProtocol {
         Type.INPUT_READY -> AgentFrame.InputReady(
             blocked = payload.isNotEmpty() && (payload[0].toInt() and INPUT_READY_BLOCKED) != 0,
         )
-        Type.SCREEN_HELLO -> AgentFrame.ScreenHello(payload[0].toInt() and 0xFF, payload[1].toInt() and 0xFF)
+        Type.SCREEN_HELLO -> AgentFrame.ScreenHello(
+            payload[0].toInt() and 0xFF,
+            payload[1].toInt() and 0xFF,
+            if (payload.size > 2) payload[2].toInt() and 0xFF else 0,
+        )
         Type.SCREEN_SIZE -> AgentFrame.ScreenSize(readU16(payload, 0), readU16(payload, 2))
         Type.SCREEN_TILE -> AgentFrame.ScreenTile(
             x = readU16(payload, 0),
@@ -207,6 +218,9 @@ object AgentProtocol {
         Type.APPS_ACTION, Type.APPS_READY, Type.APPS_CLIP_OFFER, Type.APPS_CLIP_GET, Type.APPS_CLIP_TEXT,
         Type.APPS_SCREEN, Type.APPS_HIDE, Type.APPS_SHOWN, Type.APPS_CLIP_DATA,
         -> AppsCodec.decode(type, payload)
+        Type.APPS_DROP, Type.APPS_DROP_GET, Type.APPS_DROP_DATA, Type.APPS_DROP_DONE, Type.APPS_DROP_CANCEL,
+        Type.APPS_DRAG_OUT, Type.APPS_DRAG_OFFER,
+        -> DropCodec.decode(type, payload)
     }
 
     private const val HEADER_SIZE = 5
@@ -251,7 +265,9 @@ object AgentProtocol {
             it[3] = action.toByte()
         }
         is AgentFrame.InputReady -> if (blocked) byteArrayOf(INPUT_READY_BLOCKED.toByte()) else ByteArray(0)
-        is AgentFrame.ScreenHello -> byteArrayOf(version.toByte(), quality.toByte())
+        is AgentFrame.ScreenHello ->
+            if (version >= 2) byteArrayOf(version.toByte(), quality.toByte(), flags.toByte())
+            else byteArrayOf(version.toByte(), quality.toByte())
         is AgentFrame.ScreenSize -> ByteArray(4).also { writeU16(it, 0, width); writeU16(it, 2, height) }
         is AgentFrame.ScreenTile -> ByteArray(9 + data.size).also {
             writeU16(it, 0, x); writeU16(it, 2, y); writeU16(it, 4, width); writeU16(it, 6, height)
@@ -270,6 +286,7 @@ object AgentProtocol {
         }
         is AgentFrame.PointerTo -> ByteArray(4).also { writeU16(it, 0, x); writeU16(it, 2, y) }
         is AppsFrame -> AppsCodec.payload(this)
+        is DropFrame -> DropCodec.payload(this)
     }
 
     // --- big-endian fixed-width helpers -------------------------------------
@@ -442,8 +459,10 @@ sealed interface AgentFrame {
      * Client → agent, first frame of `--screen`: the protocol [version] the
      * client speaks and the [quality] it wants ([ScreenCodec.QUALITY_LOSSLESS],
      * 1..100 or [ScreenCodec.QUALITY_AUTO]). Sent again to change the quality.
+     * From version 2, [flags] (`ScreenCodec.HELLO_*`) ask for the clipboard;
+     * the agent answers with `APPS_READY`.
      */
-    data class ScreenHello(val version: Int, val quality: Int) : AgentFrame {
+    data class ScreenHello(val version: Int, val quality: Int, val flags: Int = 0) : AgentFrame {
         override val type get() = AgentProtocol.Type.SCREEN_HELLO
     }
 

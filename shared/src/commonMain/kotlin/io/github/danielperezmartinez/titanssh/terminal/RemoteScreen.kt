@@ -7,7 +7,16 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Constants of the screen frames (mirror of `agent/internal/protocol/screen.go`, ADR-0029). */
 object ScreenCodec {
     /** The screen protocol version this client speaks. */
-    const val VERSION = 1
+    const val VERSION = 2
+
+    /** [AgentFrame.ScreenHello.flags] (version 2): share the clipboard (ADR-0038). */
+    const val HELLO_CLIPBOARD = 1
+
+    /** [AgentFrame.ScreenHello.flags]: with [HELLO_CLIPBOARD], in the manual mode. */
+    const val HELLO_CLIP_MANUAL = 2
+
+    /** [AgentFrame.ScreenHello.flags]: the user drops on the desktop (ADR-0039); `APPS_READY` answers with `READY_DROP`. */
+    const val HELLO_DROP = 4
 
     /** [AgentFrame.ScreenHello.quality]: lossless tiles only. */
     const val QUALITY_LOSSLESS = 0

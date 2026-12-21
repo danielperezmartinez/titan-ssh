@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	sharedclip "github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -292,3 +293,7 @@ func openDesktopScreen() (screen.Capturer, func(), error) {
 	}
 	return c, c.Close, nil
 }
+
+// helperClipboard is the clipboard a remote desktop session of the helper
+// shares (ADR-0038), and its close.
+func helperClipboard() (sharedclip.Backend, func()) { return sharedclip.Windows() }

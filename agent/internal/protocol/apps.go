@@ -78,7 +78,7 @@ import (
 //	                                                 those windows to the monitors (1) or hid them again (0)
 
 // AppsVersion is the remote apps protocol version this side speaks.
-const AppsVersion = 6
+const AppsVersion = 7
 
 // APPS_HELLO flags (version 2 on).
 const (
@@ -94,6 +94,9 @@ const (
 	// APPS_CLIP_GET, piece by piece as an image; the client offers its own
 	// only when the user chooses to.
 	AppsClipManual uint8 = 1 << 2
+	// AppsDrop: the client drops on the windows (version 7, drop.go). The
+	// remote desktop's SCREEN_HELLO has ScreenDrop instead.
+	AppsDrop uint8 = 1 << 3
 )
 
 // APPS_READY flags.
@@ -104,6 +107,9 @@ const (
 	// AppsReadyClipManual: the clipboard is shared in the manual mode the
 	// client asked for. An agent without it would send what is copied.
 	AppsReadyClipManual uint8 = 1 << 1
+	// AppsReadyDrop: the client asked to drop, and the agent can let a drop go
+	// on this host, or at least leave the files in its downloads folder.
+	AppsReadyDrop uint8 = 1 << 2
 )
 
 // APPS_HIDE flags.

@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	sharedclip "github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
 	"sync"
 
 	"github.com/danielperezmartinez/titan-ssh/agent/internal/graphical"
@@ -45,6 +46,11 @@ func openWlrootsScreen(s graphical.Session) (*screenSource, error) {
 		return nil, withCode(codeScreenCapture, err)
 	}
 	src := &screenSource{capturer: capt, close: func() { c.Close() }}
+	if _, ok := c.Find("ext_data_control_manager_v1"); ok {
+		src.clipboard = sharedclip.Wayland(c)
+	} else if _, ok := c.Find("zwlr_data_control_manager_v1"); ok {
+		src.clipboard = sharedclip.Wayland(c)
+	}
 	if inj != nil {
 		inj.SetTarget(capt.PointerTarget)
 		var mu sync.Mutex
