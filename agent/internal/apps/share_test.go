@@ -3,6 +3,7 @@ package apps
 import (
 	"bytes"
 	"fmt"
+	"github.com/danielperezmartinez/titan-ssh/agent/internal/clip"
 	"strings"
 	"sync"
 	"testing"
@@ -158,7 +159,7 @@ func TestCopiesOfOtherAppsStayOnTheHost(t *testing.T) {
 
 // testPNG is n bytes that start as a PNG does.
 func testPNG(n int) []byte {
-	b := append([]byte(nil), pngHeader...)
+	b := append([]byte(nil), clip.PNGHeader...)
 	for len(b) < n {
 		b = append(b, byte(len(b)*7))
 	}
@@ -204,7 +205,7 @@ func TestImageOfTheClientGoesInPiecesWhenPasted(t *testing.T) {
 	// None to give, too big, and not an image.
 	for _, f := range []protocol.Frame{
 		{},
-		{Total: protocol.MaxClipImage + 1, Bytes: pngHeader},
+		{Total: protocol.MaxClipImage + 1, Bytes: clip.PNGHeader},
 		{Total: 5, Bytes: []byte("hello")},
 		{Total: 5, Bytes: []byte("longer than told")},
 	} {
@@ -264,25 +265,6 @@ func TestImageOfTheHostIsSentAsTheClientAsks(t *testing.T) {
 	c.until(protocol.TypeAppsClipText, nil)
 	if f := get(0); f.Total != 0 {
 		t.Error("sent an image that is no longer the clipboard's")
-	}
-}
-
-func TestPieceSizeFollowsTheLink(t *testing.T) {
-	size := pieceSize(0, 0)
-	for range 10 {
-		size = pieceSize(size, 10*time.Millisecond)
-	}
-	if size != protocol.ClipPiece {
-		t.Errorf("fast link: %d", size)
-	}
-	if got := pieceSize(size, 450*time.Millisecond); got != size {
-		t.Errorf("steady link: %d", got)
-	}
-	for range 10 {
-		size = pieceSize(size, time.Second)
-	}
-	if size != pieceMin {
-		t.Errorf("slow link: %d", size)
 	}
 }
 

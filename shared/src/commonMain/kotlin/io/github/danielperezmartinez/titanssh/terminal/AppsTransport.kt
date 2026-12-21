@@ -1,5 +1,6 @@
 package io.github.danielperezmartinez.titanssh.terminal
 
+import io.github.danielperezmartinez.titanssh.config.ClipboardMode
 import io.github.danielperezmartinez.titanssh.ssh.SshExecChannel
 import io.github.danielperezmartinez.titanssh.ssh.SshSession
 import kotlinx.coroutines.coroutineScope
@@ -29,8 +30,8 @@ class AppsTransport(
     private val apps: List<String>,
     /** Whether the host's pointer follows a plain hover over the focused window. */
     private val hover: Boolean,
-    /** Whether text and images go between the two clipboards. */
-    private val clipboard: Boolean,
+    /** How text and images go between the two clipboards (ADR-0038). */
+    private val clipboard: ClipboardMode,
     /** Called once the agent answers, on the reader: it must not block. */
     private val onReady: () -> Unit,
 ) {
@@ -69,7 +70,7 @@ class AppsTransport(
         val decoder = AgentProtocol.FrameDecoder()
         var refusal: String? = null
         try {
-            send(AppsFrame.Hello(AppsCodec.VERSION, quality, apps, hover, clipboard))
+            send(AppsFrame.Hello(AppsCodec.VERSION, quality, apps, hover, clipboard != ClipboardMode.OFF, clipboard == ClipboardMode.MANUAL))
             send(AppsFrame.Catalog())
             ch.output.collect { chunk ->
                 for (frame in decoder.feed(chunk)) {

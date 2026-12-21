@@ -115,6 +115,30 @@ class ConfigMigrationTest {
     }
 
     @Test
+    fun the_apps_clipboard_flag_becomes_a_mode_that_shares_the_same() {
+        val document = json.parseToJsonElement(
+            """
+            { "version": 3, "sessions": [
+              { "id": "on", "name": "a", "hostId": "h", "type": "APPS", "apps": { "clipboard": true } },
+              { "id": "off", "name": "b", "hostId": "h", "type": "APPS", "apps": { "clipboard": false } },
+              { "id": "new", "name": "c", "hostId": "h", "type": "APPS", "apps": { "clipboardMode": "MANUAL" } },
+              { "id": "d", "name": "d", "hostId": "h", "type": "DESKTOP" }
+            ] }
+            """.trimIndent(),
+        ).jsonObject
+
+        val migrated = ConfigMigration.migrate(document)
+        val cfg = json.decodeFromJsonElement(TitanConfig.serializer(), migrated)
+
+        assertEquals(
+            listOf(ClipboardMode.AUTO, ClipboardMode.OFF, ClipboardMode.MANUAL),
+            cfg.sessions.take(3).map { it.apps.clipboardMode },
+        )
+        assertEquals(ClipboardMode.MANUAL, cfg.sessions[3].desktop.clipboardMode)
+        assertEquals(migrated, ConfigMigration.migrate(migrated))
+    }
+
+    @Test
     fun the_store_migrates_on_load_and_keeps_a_backup_of_the_old_file() = runBlocking {
         val dir = File(System.getProperty("java.io.tmpdir"), "titan-migration-test-${System.nanoTime()}").apply { mkdirs() }
         try {

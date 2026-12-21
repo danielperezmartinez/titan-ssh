@@ -74,6 +74,9 @@ internal fun KeyBarRow(
     onToggleKeyboard: (() -> Unit)?,
     suggestions: Boolean = false,
     onToggleSuggestions: (() -> Unit)? = null,
+    /** Opens the clipboard panel of a remote session (ADR-0038), when it shares its clipboard. */
+    onClipboard: (() -> Unit)? = null,
+    clipboardOpen: Boolean = false,
 ) {
     Row(
         Modifier
@@ -99,6 +102,10 @@ internal fun KeyBarRow(
         }
         Spacer(Modifier.width(TitanDimens.SpaceXs))
         if (onConfigure != null) AccessoryButton("[*]", active = false, onClick = onConfigure)
+        if (onClipboard != null) {
+            Spacer(Modifier.width(TitanDimens.SpaceXs))
+            AccessoryButton("[clip]", active = clipboardOpen, onClick = onClipboard)
+        }
         if (onToggleSuggestions != null) {
             Spacer(Modifier.width(TitanDimens.SpaceXs))
             AccessoryButton("[abc]", active = suggestions, onClick = onToggleSuggestions)
