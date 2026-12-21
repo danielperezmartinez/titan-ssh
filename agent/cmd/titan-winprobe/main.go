@@ -293,6 +293,23 @@ func main() {
 				ks = runeKeysym([]rune(last)[0])
 			}
 			fi.chord(held, ks)
+		case "combo":
+			// combo:Control_L+Shift_L+v, pressed in order and released backwards.
+			var held []uint32
+			for _, name := range strings.Split(arg, "+") {
+				ks, ok := namedKeys[name]
+				if !ok {
+					ks = runeKeysym([]rune(name)[0])
+				}
+				held = append(held, ks)
+				check(conn.Request(fi.obj, 12, ks, uint32(1)))
+				check(conn.Roundtrip())
+				time.Sleep(30 * time.Millisecond)
+			}
+			for i := len(held) - 1; i >= 0; i-- {
+				check(conn.Request(fi.obj, 12, held[i], uint32(0)))
+			}
+			check(conn.Roundtrip())
 		case "click":
 			parts := strings.Split(arg, ",")
 			if len(parts) < 2 {
@@ -439,7 +456,7 @@ func (f *fakeInput) drag(x0, y0, x1, y1 float64) {
 
 var modifierKeys = map[string]uint32{"ctrl": 0xffe3, "alt": 0xffe9, "shift": 0xffe1}
 
-var namedKeys = map[string]uint32{"Return": 0xff0d, "Escape": 0xff1b, "Tab": 0xff09, "BackSpace": 0xff08}
+var namedKeys = map[string]uint32{"Return": 0xff0d, "Escape": 0xff1b, "Tab": 0xff09, "BackSpace": 0xff08, "Control_L": 0xffe3, "Shift_L": 0xffe1, "Insert": 0xff63}
 
 // runeKeysym is the X keysym of r: Latin-1 maps to itself, the rest to the
 // Unicode range.

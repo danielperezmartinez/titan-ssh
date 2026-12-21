@@ -41,13 +41,16 @@ import io.github.danielperezmartinez.titanssh.sftp.SftpContents
 import io.github.danielperezmartinez.titanssh.sftp.SftpPaths
 import io.github.danielperezmartinez.titanssh.sftp.SftpTransfer
 import io.github.danielperezmartinez.titanssh.sftp.UploadConflict
+import io.github.danielperezmartinez.titanssh.sftp.isImageFileName
 import io.github.danielperezmartinez.titanssh.sftp.rememberUploadPicker
 import io.github.danielperezmartinez.titanssh.ssh.SftpEntry
+import io.github.danielperezmartinez.titanssh.terminal.ClipboardPaste
 import io.github.danielperezmartinez.titanssh.terminal.ConnectionQuality
 import io.github.danielperezmartinez.titanssh.terminal.QualityGrade
 import io.github.danielperezmartinez.titanssh.terminal.SessionTab
 import io.github.danielperezmartinez.titanssh.terminal.TabPhase
 import io.github.danielperezmartinez.titanssh.terminal.TabStatus
+import io.github.danielperezmartinez.titanssh.terminal.readClipboardPaste
 import io.github.danielperezmartinez.titanssh.theme.TitanColors
 import io.github.danielperezmartinez.titanssh.theme.TitanDimens
 import kotlinx.coroutines.CancellationException
@@ -118,6 +121,17 @@ fun SftpView(
         newFolder = null
     }
     val pickFiles = rememberUploadPicker { browser.upload(it) }
+
+    // «Pegar» puts the image copied on this device in the folder on show (ADR-0038).
+    fun pasteImage() {
+        scope.launch {
+            when (val pasted = readClipboardPaste()) {
+                is ClipboardPaste.Image -> browser.pasteImage(pasted.png)
+                ClipboardPaste.TooBig -> browser.showError("La imagen copiada es demasiado grande para pegarla (máximo 32 MB en PNG).")
+                else -> browser.showError("No hay ninguna imagen copiada en este dispositivo.")
+            }
+        }
+    }
 
     val entries = remember(listing.entries, showHidden) { SftpPaths.sorted(listing.entries, showHidden) }
     val selectedEntries = entries.filter { it.path in selected }
@@ -303,6 +317,12 @@ fun SftpView(
                                     browser.download(entry)
                                     openFile = null
                                 })
+                                if (isImageFileName(entry.name)) {
+                                    ListRow(marker = "[c]", title = "Copiar imagen", subtitle = "al portapapeles", onClick = {
+                                        browser.copyImage(entry)
+                                        openFile = null
+                                    })
+                                }
                                 if (renamingThis != null) {
                                     NameRow(
                                         value = renamingThis.second,
@@ -427,6 +447,7 @@ fun SftpView(
             else -> ActionsBar {
                 TitanButton("[+] Carpeta", onClick = { newFolder = "" }, enabled = path != null)
                 TitanButton("[^] Subir archivos", onClick = pickFiles, enabled = path != null)
+                TitanButton("[p] Pegar", onClick = ::pasteImage, enabled = path != null)
             }
         }
 
