@@ -9,7 +9,7 @@ Prueba: 'Copiar y pegar texto con acentos y varias líneas entre Windows (o Andr
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-16T08:22:13+01:00
-Última modificación: 2026-12-18T10:00:00+01:00
+Última modificación: 2026-12-21T15:00:00+01:00
 ---
 
 # Portapapeles de texto en las aplicaciones remotas
@@ -40,7 +40,18 @@ texto del cliente solo viaja al pegar, las marcas de los gestores de contraseña
 se respetan y el límite es 1 MiB. Compartirlo con el escritorio remoto queda
 fuera de esta tarea.
 
-## Criterios de finalización
+## Uso con titan-agent desde el móvil
+
+Añadido el 2026-12-21. titan-agent da por hecho (supuesto F9 de «titan-agent:
+ADR-0026 Frontera con titan-ssh en el uso desde el móvil») que Ctrl+V en su
+ventana lee el portapapeles del equipo, que titan-ssh pone allí lo copiado en el
+móvil, y que lo copiado en su ventana llega al móvil. Es justo lo que hace esta
+tarea, sin nada propio de titan-agent. En la prueba del usuario conviene incluir
+titan-agent abierto como app remota en el móvil: pegar en su campo un texto con
+acentos copiado en el móvil (Ctrl de la barra + V, o «Pegar») y copiar un trozo
+de una conversación para pegarlo en otra app del móvil. Paraguas:
+[[titan-agent desde el móvil con las aplicaciones remotas]].
+
 
 - Copiar y pegar texto con acentos y varias líneas en los dos sentidos, desde
   Windows y desde Android, contra KDE Wayland.

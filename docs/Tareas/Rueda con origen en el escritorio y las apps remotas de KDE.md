@@ -5,11 +5,11 @@ Estado desde: 2026-12-17
 Resumen: 'Desde el cliente de Windows, la rueda del ratón no hace nada en el escritorio remoto ni en las apps remotas de un destino KDE Wayland cuando la app que la recibe está hecha con GPUI (titan-agent, Zed). Causa: el agente inyecta la rueda por fake_input (directo o a través del portal) y KWin la entrega como wl_pointer.axis sin axis_source ni axis_value120; GPUI da por hecho que el origen es una rueda mientras nadie diga otra cosa, y en ese caso descarta axis y espera las muescas. Konsole, Firefox y las ventanas Qt sí se desplazan. Arreglo: el agente gira la rueda por el servidor EIS de KWin (protocolo de libei), con muescas de verdad, y si no lo hay sigue por la vía anterior.'
 Decisiones: 'El agente habla con el EIS de KWin por D-Bus (connectToEIS) y no por ConnectToEIS del portal: una sesión del portal conectada a EIS deja de aceptar las llamadas Notify, y las apps remotas no tienen sesión del portal. Solo va por ahí la rueda; puntero, botones y teclado no cambian. El cliente EI es propio, en Go, para no depender de libei en el destino.'
 Bloqueada: []
-Prueba: 'Girar la rueda en titan-agent, Konsole y Firefox desde la app de Windows, en el escritorio remoto y en las apps remotas'
+Prueba: 'Girar la rueda en titan-agent, Konsole y Firefox desde la app de Windows, en el escritorio remoto y en las apps remotas, y deslizar en titan-agent abierto como app remota en el móvil'
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-16T23:00:00+01:00
-Última modificación: 2026-12-17T09:01:39+01:00
+Última modificación: 2026-12-21T15:00:00+01:00
 ---
 
 # Rueda con origen en el escritorio y las apps remotas de KDE
@@ -59,7 +59,20 @@ no lo explica.
   KDE, y `apps.NewKDE`.
 - `titan-appsprobe`: paso `scroll`.
 
-## Criterios de finalización
+## Uso de titan-agent desde el móvil
+
+Añadido el 2026-12-21. Esta tarea responde al supuesto F3 de «titan-agent:
+ADR-0026 Frontera con titan-ssh en el uso desde el móvil» (deslizar llega como
+rueda en la posición del dedo) y es una **comprobación previa** de «titan-agent:
+Tareas/Fase 4 - Interfaz adaptable para usarla desde el móvil». Paraguas:
+[[titan-agent desde el móvil con las aplicaciones remotas]].
+
+En el móvil, deslizar en una app remota se manda como rueda (`Scroll`), que el
+agente gira por la misma vía de libei, así que el arreglo vale también ahí. Para
+la prueba, el agente canary del equipo tiene que estar actualizado a un commit
+posterior a `269c06a` (la canary lo actualiza al conectar). El resultado se
+apunta aquí y se avisa a titan-agent.
+
 
 - La rueda desplaza una app GPUI, Konsole y Firefox, en el escritorio remoto y
   en las apps remotas.
@@ -81,6 +94,9 @@ no lo explica.
 2. Repítelo con las tres como apps remotas.
 3. Desde Android, desplaza con dos dedos en el escritorio remoto y en el mouse
    pad. Debe ir tan fluido como antes.
+4. Desde Android, abre titan-agent como app remota y desliza en vertical sobre
+   la lista de sesiones y sobre la conversación. Debe desplazarse siguiendo al
+   dedo.
 
 **Si falla**, apunta en qué app, en qué tipo de sesión y la versión del agente.
 

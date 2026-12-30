@@ -7,7 +7,7 @@ Bloqueada:
   - "[[Sistema de plugins]]"
 Versión: ''
 Fecha de creación: 2026-10-27T22:20:00+01:00
-Última modificación: 2026-10-27T22:20:00+01:00
+Última modificación: 2026-12-21T15:00:00+01:00
 ---
 
 # Plugin de CLIs de agentes de IA
@@ -39,6 +39,9 @@ Primera evaluación (2026-10-27), a comprobar al abordar la tarea:
   (`AgentStatus.title`, ver [[Detalle de las sesiones del agente en el panel]]).
 - **Límite**: en el móvil la notificación solo llega mientras la app tenga
   una conexión con el destino; por coste cero no hay servidor de push.
+- **Relacionada** (2026-12-21): [[Plugin de notificaciones de titan-agent]]
+  avisa de los eventos de la app hermana titan-agent por un camino parecido;
+  conviene que compartan cómo llegan los eventos del destino al móvil.
 
 ## Criterios de finalización
 

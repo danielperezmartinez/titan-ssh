@@ -9,7 +9,7 @@ Prueba: ''
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-16T08:22:13+01:00
-Última modificación: 2026-12-16T11:00:00+01:00
+Última modificación: 2026-12-21T15:00:00+01:00
 ---
 
 # Nitidez y escalado HiDPI en las aplicaciones remotas
@@ -38,7 +38,15 @@ escritorio, como estaba, corrigiendo los destinos con escalado.
 Las líneas finas venían de las uniones entre mosaicos al ampliar. Ahora se
 solapan un píxel.
 
-## Criterios de finalización
+## Uso con titan-agent desde el móvil
+
+Añadido el 2026-12-21. titan-agent da por hecho lo que hace esta tarea: que su
+ventana tiene en el móvil unos 450 px lógicos de ancho a la densidad del móvil
+(supuesto F1) y que pasa del monitor al móvil y vuelve como un simple cambio de
+tamaño (F13), en «titan-agent: ADR-0026 Frontera con titan-ssh en el uso desde el
+móvil». Las comprobaciones con titan-agent están en
+[[titan-agent desde el móvil con las aplicaciones remotas]].
+
 
 - Sin líneas visibles entre mosaicos al ampliar.
 - Comparación de capturas antes y después en Android y en un escritorio con

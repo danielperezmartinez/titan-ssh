@@ -9,7 +9,7 @@ Prueba: 'Copiar una captura, y un fichero de imagen en el Explorador, en Windows
 Esperando a: ''
 Versión: ''
 Fecha de creación: 2026-12-17T17:35:00+01:00
-Última modificación: 2026-12-18T11:30:00+01:00
+Última modificación: 2026-12-21T15:00:00+01:00
 ---
 
 # Imágenes en el portapapeles de las aplicaciones remotas
@@ -22,7 +22,17 @@ Windows, Linux y Android. Amplía
 [[Portapapeles de texto en las aplicaciones remotas]].
 
 
-## Criterios de finalización
+## Uso con titan-agent desde el móvil
+
+Añadido el 2026-12-21. Responde, con el texto de
+[[Portapapeles de texto en las aplicaciones remotas]], al supuesto F9 de
+«titan-agent: ADR-0026 Frontera con titan-ssh en el uso desde el móvil»: pegar en
+titan-agent una imagen copiada en el móvil. En la prueba conviene incluir copiar
+una foto en el móvil (desde la galería o Chrome) y pegarla con Ctrl+V en el campo
+de titan-agent abierto como app remota. Para elegir una foto sin copiarla antes,
+ver [[Diálogos, carpetas y enlaces que abre una aplicación remota]]. Paraguas:
+[[titan-agent desde el móvil con las aplicaciones remotas]].
+
 
 - Una captura copiada en Windows se pega en una app del destino (KDE Wayland), y al revés.
 - Lo mismo en la app de escritorio de Linux y en Android.
