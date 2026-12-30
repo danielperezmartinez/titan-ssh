@@ -79,12 +79,6 @@ internal class WindowMover(private val window: Frame, private val bare: Boolean)
 
     private fun mouse(): Point? = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
 
-    private fun freeArea(screen: GraphicsConfiguration): Rectangle {
-        val insets = Toolkit.getDefaultToolkit().getScreenInsets(screen)
-        val b = screen.bounds
-        return Rectangle(b.x + insets.left, b.y + insets.top, b.width - insets.left - insets.right, b.height - insets.top - insets.bottom)
-    }
-
     companion object {
         /**
          * Where a window of [width] goes so that the mouse holds it at ([grabX],
@@ -96,4 +90,11 @@ internal class WindowMover(private val window: Frame, private val bare: Boolean)
             return Point(mouse.x - x, mouse.y - grabY)
         }
     }
+}
+
+/** What the taskbar and the like leave of [screen], in AWT units. */
+internal fun freeArea(screen: GraphicsConfiguration): Rectangle {
+    val insets = Toolkit.getDefaultToolkit().getScreenInsets(screen)
+    val b = screen.bounds
+    return Rectangle(b.x + insets.left, b.y + insets.top, b.width - insets.left - insets.right, b.height - insets.top - insets.bottom)
 }

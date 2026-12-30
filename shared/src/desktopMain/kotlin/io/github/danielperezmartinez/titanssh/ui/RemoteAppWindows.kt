@@ -209,8 +209,17 @@ private fun RemoteWindow(
     val density0 = remember { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX.toFloat() }
     val state = rememberWindowState(
         position = WindowPosition.PlatformDefault,
-        size = DpSize((w.content.width / density0).dp, (w.content.height / density0).dp),
+        size = SizeClaim.within(
+            DpSize((w.content.width / density0).dp, (w.content.height / density0).dp),
+            remember { freeArea(java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration).size },
+        ),
     )
+    val claim = remember { SizeClaim() }
+    // The user is at this window: its size counts, not that of another computer that shows it too.
+    fun used() {
+        val size = claim.used() ?: return
+        send { AppsFrame.Resize(it, size.width.coerceIn(1, 0xFFFF), size.height.coerceIn(1, 0xFFFF)) }
+    }
     val typing = remember { HardwareTyping() }
     val hideKey = remember { HideKey() }
     val clipKeys = remember { ClipboardKeys() }
@@ -230,6 +239,7 @@ private fun RemoteWindow(
                 }
             }
             val frames = typing.frames(event) ?: return@Window false
+            used()
             frames.forEach(sendInput)
             true
         },
@@ -251,7 +261,10 @@ private fun RemoteWindow(
         }
         val focused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(focused) {
-            if (focused) send { AppsFrame.Focus(it) }
+            if (focused) {
+                send { AppsFrame.Focus(it) }
+                used()
+            }
         }
         DisposableEffect(focused) {
             apps.clipboard?.focus(key, focused)
@@ -267,24 +280,35 @@ private fun RemoteWindow(
         // The remote window has a new size (or this one its first layout): take it,
         // unless it is the answer to the user's resize still on its way.
         LaunchedEffect(w.content.width, w.content.height, view != IntSize.Zero) {
-            if (view == IntSize.Zero) return@LaunchedEffect
             val target = IntSize(w.content.width, w.content.height)
+            claim.remote(target)
+            if (view == IntSize.Zero) return@LaunchedEffect
             if (view == target) {
                 expected = target
                 return@LaunchedEffect
             }
             if (mover.maximized) {
-                // This window fills its screen, not the host's: the remote one takes its size.
+                // This window fills its screen, not the host's: the remote one takes its
+                // size, unless another computer changed it (then, once this one is used).
+                if (!claim.inUse) {
+                    expected = view
+                    return@LaunchedEffect
+                }
                 delay(RESIZE_SETTLE_MILLIS * 2)
                 expected = view
                 send { AppsFrame.Resize(it, view.width.coerceIn(1, 0xFFFF), view.height.coerceIn(1, 0xFFFF)) }
                 return@LaunchedEffect
             }
             if (System.currentTimeMillis() - lastSent < RESIZE_SETTLE_MILLIS * 4) return@LaunchedEffect
-            expected = target
             val extraW = state.size.width.value - view.width / scale
             val extraH = state.size.height.value - view.height / scale
-            state.size = DpSize((target.width / scale + extraW).dp, (target.height / scale + extraH).dp)
+            val whole = DpSize((target.width / scale + extraW).dp, (target.height / scale + extraH).dp)
+            val fit = SizeClaim.within(whole, freeArea(awt.graphicsConfiguration).size)
+            expected = IntSize(
+                if (fit.width == whole.width) target.width else ((fit.width.value - extraW) * scale).roundToInt(),
+                if (fit.height == whole.height) target.height else ((fit.height.value - extraH) * scale).roundToInt(),
+            )
+            state.size = fit
         }
         // The user resized this window: the remote one follows once the drag rests.
         LaunchedEffect(view) {
@@ -298,7 +322,10 @@ private fun RemoteWindow(
         val dragScope = rememberCoroutineScope()
         val dragOut = remember(drop) { drop?.let { DesktopDragOut(it, dragScope) } }
         Box(
-            Modifier.fillMaxSize().background(Color.Black).onSizeChanged { view = it }
+            Modifier.fillMaxSize().background(Color.Black).onSizeChanged {
+                view = it
+                claim.shown(it)
+            }
                 .acceptDrops(enabled = { drop?.enabled == true && !current.stale && live }) { x, y, items ->
                     val n = number() ?: return@acceptDrops false
                     drop?.drop(n, current.content.x + x, current.content.y + y, items) == true
@@ -307,6 +334,7 @@ private fun RemoteWindow(
             Canvas(
                 Modifier.fillMaxSize().pointerInput(key) {
                     remoteMouse(current = { current.content.x to current.content.y }, shownPointer, mover, onLeave = dragOut?.let { it::left }) { frame ->
+                        if (frame is MouseOut.Input) used()
                         sendWith(frame, ::send, sendInput)
                     }
                 },
